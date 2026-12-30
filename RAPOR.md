@@ -1,6 +1,6 @@
 # Aynı işlev, farklı alan: metin eşleme deneyi
 
-*30 Aralık 2026*
+*30 Aralık 2026, 31 Aralık 2026'da graf deneyleriyle güncellendi*
 
 ## Özet
 
@@ -10,9 +10,10 @@
 - **En risksiz çözüm:** LLM’in çıkardığı alan ve işlevi metnin başına yazıp embedding’i yeniden almak. Tuzak %9,9’a iniyor (yaklaşık %30 azalma), gerçek eşlerde kayıp görülmüyor.
 - **En güçlü çözüm:** Alanı ayrı puanlayıp uymayanı elemek. Tuzak %7,0’a iniyor (yarı yarıya), gerçek eşlerde küçük bir düşüş eğilimi var.
 - **Graf:** Ham hâliyle zayıf kaldı (%12,5-12,9), çünkü aynı alan farklı adlarla yazılınca düğümler birleşmedi. Sektör adları birleştirilince tuzak %9,7’ye indi, gerçek eşlerde kayıp görülmedi.
+- **Graf, ek deneyler:** Yürüyüş ayarlandığında, sektör sabit bir listeden seçtirildiğinde ve alan ipuçları metinden silindiğinde de yürüyüş, alan puanının üstüne anlamlı bir fayda sağlamadı. Sabit sektör listesi ise alan puanını iyileştirdi: tuzak %7,7, gerçek eşte kayıp yok.
 - **Instruction:** Modele “farklı alanı eşleştirme” demek sorunu çözmedi (%13,9).
 
-**Öneri:** İlk adım alanı metne yazmak. Tuzak hâlâ fazlaysa alan puanı eklenebilir. Graf kurulacaksa önce sektör adları sabit bir listede birleştirilmeli.
+**Öneri:** İlk adım alanı metne yazmak. Tuzak hâlâ fazlaysa sektörü sabit bir listeden seçtirip alan puanı eklemek. Alan bilgisi için graf yürüyüşüne gerek yok.
 
 ## Veri
 
@@ -108,6 +109,29 @@ Sektör düğümü en ayırt edici bilgi, ama gerçek eşlerin yalnız üçte bi
 
 İşlevi metne yazmak tuzağı azaltmıyor, iş gören kısım alan. Bu iki tablo ilk sonuçlar görüldükten sonra eklendi. Birleşik düğümün ağırlığı 1 olarak sabitlendi, 12 ve 20 düğüm de denendi (%10,5 ve %10,0). Bağımsız bir veride doğrulanmalı.
 
+## Graf ayarlanırsa ve alan gizlenirse
+
+Yukarıdaki sonuç iki itiraza açıktı: yürüyüş tek ayarla denenmişti ve alan her metinde açıkça yazıyordu. `03_graf_yuruyusu_testleri.ipynb` ile üç koşul denendi:
+
+- **Açık metin:** sektör 30 maddelik sabit bir listeden seçtirildi, yürüyüşün α, eşik ve ağırlığı çapraz doğrulamayla seçildi.
+- **Zayıf maske:** alan terimleri metinlerden silindi. Dil modeli alanı hâlâ %77 oranında tahmin edebiliyor.
+- **Güçlü maske:** her metindeki alan ipuçlarını dil modeli buldu, hepsi silindi. Alan tahmini %59'a düştü.
+
+Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
+
+| Koşul | Tuzak | Gerçek eş |
+| --- | --- | --- |
+| Açık metin | 0 (yürüyüş ağırlığı her parçada 0 seçildi) | 0 |
+| Zayıf maske | −0,9 \[−1,4, −0,4\] | −0,3 \[−0,7, +0,2\] |
+| Güçlü maske | +1,3 \[+0,8, +1,8\] | +0,4 \[+0,1, +0,8\] |
+
+- Yürüyüş tek başına her koşulda alan puanından 3,2-4,5 puan daha fazla tuzak getirdi.
+- Alan gizlendiğinde yürüyüş öne geçmiyor. Güçlü maskede tuzağı artırıp gerçek eşi biraz artırıyor; bu bir takas.
+- Düğüm türü arttıkça yürüyüş kötüleşiyor: yalnız sektör düğümleriyle %9,1, işlev eklenince %10,5, teknik eklenince %12,7.
+- Sabit liste asıl alan puanına yarıyor: tuzak %8,7'den %7,7'ye indi, gerçek eşteki kayıp kayboldu.
+
+**Sonuç:** alan, metinden doğrudan ya da kısmen gizli hâlde çıkarılabildiğinde, HippoRAG tarzı yürüyüş alanı ayrı bir puan olarak kullanmaya ek bir iyileşme sağlamadı. Alanın yalnız dış bilgiden (örneğin kurum adından) anlaşılabildiği durum sınanmadı. Tüm sayılar `03_graf_yuruyusu_testleri.csv` dosyasında.
+
 ## Sonuç ne kadar sağlam?
 
 - **Kazanç rastgele değil:** Alan bilgileri makaleler arasında karıştırılınca tuzak %15,0’a çıktı, gerçek eş %25,0’a düştü.
@@ -126,7 +150,7 @@ Sektör düğümü en ayırt edici bilgi, ama gerçek eşlerin yalnız üçte bi
 ## Olası sonraki adımlar
 
 1. "Aynı alan, farklı işlev" için kural belirlemek ve ağırlığı buna göre seçmek.
-2. Sektörü serbest metin yerine sabit bir listeden seçtirip sonucu ölçmek.
+2. Sabit sektör listesini bir ağaca genişletmek ve teknoloji yönünü aynı düzende ölçmek.
 3. Kişilerin etiketlediği küçük bir tuzak setiyle sonucu doğrulamak.
 4. Kurum adından sektör bilgisi eklemenin etkisini ölçmek.
 
