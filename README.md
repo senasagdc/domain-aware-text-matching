@@ -4,7 +4,7 @@
 
 ## Özet
 
-Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi.
+Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi. Ek deneylerde yürüyüşün parametreleri çapraz doğrulamayla ayarlandı, sektör sabit bir listeden seçtirildi ve alan ipuçları metinden silinerek alanın yalnız dolaylı anlaşılabildiği koşullar kuruldu. Hiçbir koşulda yürüyüş, çıkarılan alanı doğrudan puanlamaya göre tuzakta anlamlı bir iyileşme sağlamadı: açık metinde çapraz doğrulama yürüyüş ağırlığını her parçada 0 seçti, alan ipuçları güçlü biçimde silindiğinde ise yürüyüş tuzağı 1,3-1,9 puan artırdı. Sektörü sabit bir listeden seçtirmek ise alan puanını iyileştirdi (%7,7, gerçek eşte kayıp yok).
 
 **Anahtar kelimeler:** metin benzerliği, yöne dayalı benzerlik, embedding, bilgi grafı, Personalized PageRank, LLM ile bilgi çıkarma
 
@@ -243,7 +243,64 @@ Alan puanı, ham graf yürüyüşünden 3,9 puan [3,1, 4,8] daha az tuzak getird
 1. **Ad dağınıklığı.** Dil modeli ilaç alanı için `pharmaceutical`, `pharmaceuticals`, `drug discovery` ve `chemistry` yazdı. Sektör adları 35 düğümde birleştirilince ortak düğümü olan gerçek eşler %33,6'dan %59,6'ya çıktı, tuzaklar %2,7'de kaldı.
 2. **Teknik düğümleri.** Ortak teknik, gerçek eş ile tuzağı ayırmıyor.
 
-### 6.4 Hangi işlevler zor?
+### 6.4 S3 ek deneyleri: yürüyüş ayarlanırsa ve alan gizlenirse
+
+6.3'teki sonuç iki itiraza açıktı: yürüyüş tek bir ayarla denenmişti ve test setinde alan her metinde açıkça yazıyordu. Bu bölümdeki deneyler (`03_graf_yuruyusu_testleri.ipynb`) bu iki boşluğu kapatmak için tasarlandı.
+
+**Düzen.**
+
+- **Ayar.** Yürüyüşün başa dönme olasılığı $\alpha \in \{0{,}15, 0{,}3, 0{,}5, 0{,}7\}$, yakınlık eşiği $\in \{0{,}7, 0{,}8, 0{,}9\}$ ve ağırlığı 5 parçalı çapraz doğrulamayla seçildi. "Alan puanı + yürüyüş" birleşiminde yürüyüş ağırlığı 0 da seçilebiliyordu.
+- **Sabit sektör listesi.** Dil modeline sektör, test etiketlerinden bağımsız 30 maddelik genel bir listeden (sağlık, bankacılık ve finans, siber güvenlik, enerji, ulaşım ve lojistik...) seçtirildi. Listede olmayan 31 yanıt embedding ile en yakın maddeye bağlandı. Sektörün doğru alana denk gelme oranı serbest yazımda %24, sabit listede %77 oldu. Listedeki "earth observation" ve "robotics" maddeleri test alanlarına yakındır.
+- **Zayıf maske.** Dil modelinin alan başına ürettiği terimler ve PwC görev adları (486 terim) bütün metinlerde `[MASK]` ile değiştirildi. Metin başına ortalama 3,5 terim silindi.
+- **Güçlü maske.** Dil modeli her metinde alanı ele veren kelimeleri buldu, bunların birleşimi (5.240 terim) bütün metinlerden silindi. Metin başına ortalama 28,4 terim silindi.
+- **Alanın ne kadar gizlendiği**, dil modeline 11 alan arasından seçim yaptırılarak ölçüldü:
+
+| Metin | Alanı doğru tahmin | "Anlaşılmıyor" |
+|---|---|---|
+| Açık | %86,3 | |
+| Zayıf maske | %77,3 | %7,0 |
+| Güçlü maske | %59,1 | %15,3 |
+
+**Sonuçlar.** Farklar, her koşulun kendi tabanına göre yüzde puandır.
+
+| Koşul | Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+|---|---|---|---|---|---|
+| Açık metin | Taban | %14,1 | | %29,9 | |
+| | Metin + yürüyüş (ayarlı, serbest sektör) | %12,3 | −1,8 [−2,3, −1,2] | %30,2 | +0,3 [−0,3, +0,9] |
+| | Metin + alan puanı (serbest sektör) | %8,7 | −5,4 [−6,3, −4,4] | %28,7 | −1,2 [−2,0, −0,3] |
+| | **Metin + alan puanı (sabit liste)** | **%7,7** | **−6,4 [−7,6, −5,3]** | **%30,1** | **+0,2 [−0,8, +1,2]** |
+| | Alan kapısı (sabit liste) | %6,7 | −7,4 [−9,1, −5,9] | %29,4 | −0,5 [−2,1, +0,8] |
+| | Metin + yürüyüş (ayarlı, sabit liste) | %12,1 | −2,0 [−2,6, −1,4] | %30,4 | +0,4 [−0,2, +1,0] |
+| Zayıf maske | Taban | %21,3 | | %25,1 | |
+| | Metin + alan puanı (sabit liste) | %12,6 | −8,7 [−10,3, −7,2] | %26,7 | +1,7 [+0,6, +2,9] |
+| | Alan kapısı (sabit liste) | %10,5 | −10,7 [−12,9, −8,8] | %25,8 | +0,8 [−0,8, +2,4] |
+| | Metin + yürüyüş (ayarlı, sabit liste) | %15,8 | −5,4 [−7,0, −4,0] | %26,5 | +1,4 [+0,5, +2,4] |
+| | Metin + alan puanı + yürüyüş (sabit liste) | %11,6 | −9,6 [−11,4, −7,9] | %26,4 | +1,4 [+0,2, +2,7] |
+| Güçlü maske | Taban | %21,7 | | %8,9 | |
+| | Metin + alan puanı (sabit liste) | %14,2 | −7,6 [−9,1, −6,1] | %10,7 | +1,8 [+0,7, +2,9] |
+| | Alan kapısı (sabit liste) | %14,0 | −7,8 [−9,3, −6,2] | %10,7 | +1,8 [+0,6, +3,0] |
+| | Metin + yürüyüş (ayarlı, sabit liste) | %18,6 | −3,1 [−4,6, −1,6] | %10,7 | +1,8 [+0,8, +2,9] |
+| | Metin + alan puanı + yürüyüş (sabit liste) | %15,4 | −6,3 [−7,7, −5,0] | %11,1 | +2,2 [+1,2, +3,3] |
+
+**Karar kuralı.** Önceden belirlenen kural şuydu: "alan puanı + yürüyüş", yalnız alan puanına göre güven aralığı sıfırı içermeyen bir iyileşme sağlamıyorsa yürüyüş bu kurulumda ek değer sağlamıyor sayılır.
+
+| Koşul | Tuzak farkı | Gerçek eş farkı | Seçilen yürüyüş ağırlığı |
+|---|---|---|---|
+| Açık metin, serbest | 0,0 | 0,0 | 5 parçanın 5'inde 0 |
+| Açık metin, sabit liste | 0,0 | 0,0 | 5 parçanın 5'inde 0 |
+| Zayıf maske, serbest | −0,2 [−0,6, +0,2] | +0,5 [+0,1, +0,9] | 0,1 |
+| Zayıf maske, sabit liste | **−0,9 [−1,4, −0,4]** | −0,3 [−0,7, +0,2] | 0,1 |
+| Güçlü maske, serbest | **+1,9 [+1,2, +2,6]** | +0,8 [+0,2, +1,4] | 0,1-0,25 |
+| Güçlü maske, sabit liste | **+1,3 [+0,8, +1,8]** | +0,4 [+0,1, +0,8] | 0,1 |
+
+- **Açık metinde yürüyüş hiçbir şey eklemiyor.** Parametreler ayarlandığında da çapraz doğrulama yürüyüşü her parçada devre dışı bıraktı.
+- **Alan gizlendiğinde de yürüyüş öne geçmiyor.** Zayıf maskede 0,9 puanlık küçük bir kazanç var. Güçlü maskede ise yürüyüş tuzağı artırıp gerçek eşi biraz artırıyor, yani bir kazanç değil, bir takas. Tek başına kullanıldığında yürüyüş, her koşulda alan puanından 3,2 ile 4,5 puan daha fazla tuzak getirdi.
+- **Değer standartlaştırmanın faydası yürüyüşe değil alan puanına gidiyor.** Sabit liste, alan puanında tuzağı %8,7'den %7,7'ye indirdi ve gerçek eşteki 1,2 puanlık kaybı ortadan kaldırdı.
+- **Düğüm türü arttıkça yürüyüş kötüleşiyor.** Sabit listeyle yalnız sektör düğümleriyle yürüyüş tuzağı %9,1'de kaldı. İşlev eklenince %10,5'e, teknik eklenince %12,7'ye çıktı. Bu, 6.3'teki "teknik düğümleri tuzakları da bağlıyor" teşhisini doğruluyor. Yalnız sektör düğümleriyle yürüyüş, aynı sektöre +1 vermekten (%9,6) pek farklı değil.
+
+**Yeniden üretim notu.** Bu bölümdeki koşu, ana deneyi de sıfırdan yeniden çalıştırdı. Bilgi çıkarma maliyeti (0,094 $), ortak düğüm oranları (sektör: gerçek eşte %33,6, tuzakta %1,1) ve işlev bazlı tuzak oranları 6.2, 6.3, 6.5 ve 6.6'dakilerle aynı çıktı. Birkaç oran onda bir puan düzeyinde farklı: örneğin metin + alan puanı %8,5 yerine %8,7. Bu bölümdeki farklar kendi koşusunun tabanına göre hesaplandı.
+
+### 6.5 Hangi işlevler zor?
 
 | İşlev | Taban | Metin + alan puanı | Alan kapısı |
 |---|---|---|---|
@@ -257,7 +314,7 @@ Alan puanı, ham graf yürüyüşünden 3,9 puan [3,1, 4,8] daha az tuzak getird
 
 Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) alanı en çok gölgeleyenler.
 
-### 6.5 Sağlamlık kontrolleri
+### 6.6 Sağlamlık kontrolleri
 
 - **Karıştırma testi.** Alan bilgileri makaleler arasında rastgele dağıtılınca tuzak %15,0'a çıktı, gerçek eş %25,0'a düştü. Kazanç, alan bilgisinin içeriğinden geliyor.
 - **Etiket kontrolü.** Alanına ait bir anahtar kelimeyi metinde taşıyan %99'luk alt kümede sonuçlar neredeyse aynı kaldı.
@@ -267,15 +324,19 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 
 **Neden instruction yetmiyor?** Instruction, vektörün neyi vurgulayacağını yönlendirir, ama sonuç yine tek bir sayıdır. Teknik terimlerin baskın olduğu metinlerde bu yönlendirme zayıf kalıyor olabilir. Alan bilgisini açıkça metne yazmak veya ayrı puanlamak daha güçlü bir sinyal veriyor.
 
-**Neden graf beklenenden zayıf?** Graf yöntemleri, kavramların metinler arasında aynı adla geçtiğini varsayar. Serbest metin çıkarımında bu varsayım bozuluyor. Bulgular, graf algoritmasını geliştirmeden önce **değerleri standartlaştırmanın** daha öncelikli olduğunu düşündürüyor. Sabit bir sektör listesi veya ağacı doğal bir sonraki adımdır.
+**Neden graf beklenenden zayıf?** Graf yöntemleri, kavramların metinler arasında aynı adla geçtiğini varsayar. Serbest metin çıkarımında bu varsayım bozuluyor. Ama 6.4'teki deneyler, sorunun yalnız ad dağınıklığı olmadığını gösteriyor. Sektör sabit bir listeden seçtirildiğinde ve yürüyüş ayarlandığında da, yürüyüş alan puanının üstüne bir şey eklemedi. Bunun olası nedeni şu: alan, bir metnin doğrudan çıkarılabilen tek bir özelliği. İki metnin bu özelliğini doğrudan karşılaştırmak, aynı bilgiyi çok adımlı bir yürüyüşle dolaylı yoldan toplamaktan hem daha basit hem daha keskin. Yürüyüşün eklediği şey, diğer düğümler üzerinden gelen dolaylı bağlar, ve bunlar (özellikle teknik düğümleri) tuzakları da bağlıyor.
+
+**HippoRAG için ne söylenebilir?** Bu çalışma HippoRAG'in genel olarak yanlış olduğunu göstermez. HippoRAG soru-cevap için ve çok adımlı ilişkileri bulmak için tasarlandı. Buradaki uygulama ise iki metnin yürüyüş dağılımını karşılaştıran bir uyarlama. Söylenebilecek olan şu: **alan, metinden doğrudan ya da kısmen gizli hâlde çıkarılabildiğinde, HippoRAG tarzı Personalized PageRank yürüyüşü, çıkarılan alanı ayrı bir puan veya kapı olarak kullanmaya ek bir iyileşme sağlamadı.** Parametreler çapraz doğrulamayla ayarlandığında ve sektör adları sabit bir listeye bağlandığında da bu sonuç değişmedi. Graf yöntemleri, alanın yalnız dış bilgiden (örneğin bir kurum adından ve o kurumun sektöründen) anlaşılabildiği durumlarda hâlâ işe yarayabilir. Bu durum burada sınanmadı.
 
 **Pratik öneri**
 
 | İhtiyaç | Seçim |
 |---|---|
 | En az değişiklikle iyileştirme | Alanı metne yazıp embedding'i yeniden almak |
+| En iyi denge | Sektörü sabit listeden seçtirip alan puanı eklemek |
 | Yanlış alan kabul edilemez | Alan kapısı |
-| Sonucun açıklanabilmesi | Birleşik sektör düğümü: "ikisi de aynı sektörde" |
+| Sonucun açıklanabilmesi | Sabit listeden seçilmiş sektör: "ikisi de aynı sektörde" |
+| Graf kurmak gerekiyorsa | Yalnız sektör düğümleri, sabit listeden; teknik düğümlerini dışarıda bırakmak |
 
 **Maliyet.** 815 metinden bilgi çıkarma 0,094 $ tuttu, yani metin başına yaklaşık 0,0001 $. Yeni bir metin tek LLM çağrısı ister, eşleme sırasında LLM çalışmaz.
 
@@ -284,28 +345,34 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 - **Etiketler otomatik ve gürültülü.** Alan puanından sonra kalan tuzaklardan incelenen 6 örneğin 3'ünde dil modeli iki metne aynı ya da çok yakın alanı yazmıştı. Gerçek hata oranı raporlanandan düşük olabilir.
 - **Tek metin türü.** Metinler İngilizce, yapay zekâ ağırlıklı makale özetleridir. Başka dil ve türlerde doğrulanmalıdır.
 - **Alan-işlev eşlemesi elle yapıldı.** Farklı bir eşleme sonuçları değiştirebilir.
-- **Sonradan eklenen analizler.** † işaretli satırlar ilk sonuçlardan sonra denendi. Birleşik sektör düğümünün ağırlığı ayarlanmadı, 1 olarak sabitlendi.
+- **Sonradan eklenen analizler.** † işaretli satırlar ilk sonuçlardan sonra denendi. Birleşik sektör düğümünün ağırlığı ayarlanmadı, 1 olarak sabitlendi. 6.4'teki güçlü maske koşulu, zayıf maskenin alanı yeterince gizlemediği görüldükten sonra eklendi.
+- **Maske kaba bir araç.** Güçlü maske alana dair olmayan bazı kelimeleri de siliyor. Bu yüzden o koşulda tabandaki gerçek eş oranı %29,9'dan %8,9'a düşüyor. Alanı yalnız dolaylı anlaşılan metinler için yaklaşık bir test; gerçek kurum adı ve müşteri bağlamıyla yapılmış bir test değil.
+- **Graf uyarlaması.** Yürüyüş, HippoRAG'in resmî uygulaması değil, iki metnin PPR dağılımını karşılaştıran bir uyarlamadır.
 - **Dış bilgi yok.** Alanı yalnız bir kurum adından anlaşılan metinler bu sette sınanmadı.
 - **Tek model, tek koşu.** Bir embedding modeli ve bir dil modeli kullanıldı. Çok sayıda yöntem karşılaştırıldığı için küçük farklar temkinli okunmalıdır.
 
 ## 9. Sonuç
 
-Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi.
+Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi. Yürüyüş ayarlandığında, sektör sabit bir listeden seçtirildiğinde ve alan ipuçları metinden silindiğinde de graf yürüyüşü, alanı doğrudan puanlamanın önüne geçmedi. Bu kurulumda alan bilgisi için grafa gerek yok; asıl kazanç, alanı tutarlı biçimde çıkarıp doğrudan karşılaştırmaktan geliyor.
 
-**Gelecek çalışmalar:** sabit bir sektör ağacından seçim yaptırmak, insan etiketli bir tuzak seti kurmak, kurum adından sektör bilgisi eklemek, başka dil ve embedding modelleriyle tekrarlamak.
+**Gelecek çalışmalar:** sabit listeyi bir sektör ağacına genişletmek, teknoloji gibi başka yönleri aynı düzende ölçmek, insan etiketli bir tuzak seti kurmak, alanın yalnız kurum adından anlaşıldığı bir set kurup graf yöntemlerini orada sınamak, başka dil ve embedding modelleriyle tekrarlamak.
 
 ## 10. Yeniden üretme
 
 ```
-notebooks/02_ayni_islev_farkli_alan.ipynb   Ana deney
-notebooks/01_oyun_benzerligi_sdr.ipynb      Ön deney (bkz. Ek)
-sonuclar/                                   Sonuç tabloları (CSV)
-requirements.txt                            Python paketleri
+02_ayni_islev_farkli_alan.ipynb      Ana deney
+02_ayni_islev_farkli_alan.csv        Ana deneyin sonuçları
+03_graf_yuruyusu_testleri.ipynb      Ana deney + 6.4'teki graf deneyleri
+03_graf_yuruyusu_testleri.csv        6.4'ün sonuçları
+01_oyun_benzerligi_sdr.ipynb         Ön deney (bkz. Ek)
+01_oyun_benzerligi.csv               Ön deneyin sonuçları
+RAPOR.md                             Kısa rapor
+requirements.txt                     Python paketleri
 ```
 
 1. Notebook'u Google Colab'de aç, çalışma zamanını **T4 GPU** yap.
 2. Colab'in Gizli Anahtarlar bölümüne `OPENROUTER_API_KEY` ekle ve notebook erişimini aç. Anahtarı koda yazma.
-3. Hücreleri sırayla çalıştır. Veri otomatik iner, LLM harcaması `LIMIT_USD` ile sınırlanır.
+3. Hücreleri sırayla çalıştır. Veri otomatik iner, LLM harcaması `LIMIT_USD` ile sınırlanır. `03_graf_yuruyusu_testleri.ipynb` T4'te yaklaşık 30 dakika sürer ve yaklaşık 1 $ tutar.
 
 | Ayar | Değer |
 |---|---|
@@ -315,7 +382,7 @@ requirements.txt                            Python paketleri
 | Denenen $w$ değerleri | 0, 0,1, 0,25, 0,5, 0,75, 1, 1,5, 2, 3 |
 | Seçilen değerler | alan 0,5, alan kapısı 1,5, BM25 0,25, triple 0,1, yürüyüş 0,1 |
 
-`sonuclar/` klasöründeki sayılar notebook'ların ilk sürümünden alındı. Notebook'lar sonradan aynı mantıkla düzenlendi ve yapay veriyle sınandı, gerçek veriyle yeniden çalıştırılmadı. Dil modeli çıktısı değişebildiği için küçük farklar beklenir. Veri bu depoda yer almaz.
+`02_ayni_islev_farkli_alan.csv` ve 6.1-6.3'teki sayılar notebook'un ilk sürümünden alındı. 03 notebook'u 31 Aralık 2026'da Colab'de T4 ile gerçek veriyle baştan sona çalıştırıldı; 6.4'teki sayılar bu koşudandır ve ana deneyin sonuçlarını onda bir puan düzeyinde farkla yeniden üretti. Dil modeli çıktısı değişebildiği için küçük farklar beklenir. Veri bu depoda yer almaz.
 
 ## 11. Kaynaklar
 
