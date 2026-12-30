@@ -1,0 +1,354 @@
+# Aynı işlev, farklı alan: embedding tabanlı metin eşlemede alan karışması
+
+> Madencilikte rota optimizasyonu ile yazılımda performans optimizasyonu benzer kelimelerle anlatılır, ama aynı işin projeleri değildir. Bu çalışma, embedding tabanlı aramanın bu iki durumu ne sıklıkta karıştırdığını ve hatanın nasıl azaltılabileceğini ölçer.
+
+## Özet
+
+Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi.
+
+**Anahtar kelimeler:** metin benzerliği, yöne dayalı benzerlik, embedding, bilgi grafı, Personalized PageRank, LLM ile bilgi çıkarma
+
+## İçindekiler
+
+1. [Giriş](#1-giriş)
+2. [İlgili çalışmalar](#2-ilgili-çalışmalar)
+3. [Veri](#3-veri)
+4. [Yöntem](#4-yöntem)
+5. [Deney düzeni](#5-deney-düzeni)
+6. [Sonuçlar](#6-sonuçlar)
+7. [Tartışma](#7-tartışma)
+8. [Sınırlar](#8-sınırlar)
+9. [Sonuç](#9-sonuç)
+10. [Yeniden üretme](#10-yeniden-üretme)
+11. [Kaynaklar](#11-kaynaklar)
+12. [Ek: ön deney](#ek-ön-deney-video-oyunu-benzerliği)
+
+## 1. Giriş
+
+İki metnin benzer olup olmadığı, hangi yönden bakıldığına bağlıdır. "Trafikte federe öğrenme" ile "siber güvenlikte federe öğrenme" yöntem açısından yakındır, uygulama alanı açısından uzaktır. Benzer proje, benzer ürün veya benzer vaka arayan sistemlerde çoğu zaman aranan şey ikisinin birden tutmasıdır.
+
+Tek vektörlü embedding bu ayrımı açıkça yapmaz. Baskın bir teknik terim, alan farkını gölgede bırakabilir. Taban modelin en üst sıraya koyduğu yanlış eşlerden üçü:
+
+| Sorgu | Modelin ilk sonucu | Ortak olan | Farklı olan |
+|---|---|---|---|
+| Trafik: parçacık sürüsüyle federe öğrenme | Siber güvenlik: sürü zekâsıyla federe öğrenme | Teknik | Alan |
+| Siber güvenlik: Isolation Forest ile anomali tespiti | Tıp: Random Forest ile anormallik tespiti | Teknik | Alan |
+| Otonom sürüş: anlamsal harita | Robotik: anlamsal harita | İşlev | Alan |
+
+Bu çalışma üç soruyu yanıtlar:
+
+- **S1.** Embedding tabanlı arama, aynı işlevli ama farklı alanlı metinleri ne sıklıkta öne çıkarır?
+- **S2.** Alan bilgisini ayrıca kullanmak bu hatayı, gerçek eşleri kaybetmeden azaltır mı?
+- **S3.** Aynı bilgiyi graf olarak kullanmak ek fayda sağlar mı?
+
+**Katkılar:** (1) alan karışmasını doğrudan ölçen, tuzak çiftleri tanımlı bir test kurgusu, (2) LLM'siz, LLM destekli ve graf tabanlı yöntemlerin aynı düzende karşılaştırması, (3) grafın neden zayıf kaldığının teşhisi ve basit bir düzeltme.
+
+## 2. İlgili çalışmalar
+
+**Yöne dayalı benzerlik.** Ostendorff vd. [1], makaleleri görev, yöntem ve veri seti yönlerine göre ayrı embedding'lerle temsil eder ve genel embedding'lerin bazı yönlere örtük olarak ağırlık verdiğini gösterir. CSFCube [2], bir makaleyi belirli bir yönüne göre aramak için uzman etiketli bir test koleksiyonudur. C-STS [3], cümle benzerliğini verilen bir koşula göre tanımlar. Bu çalışma aynı fikri eğitim yapmadan, LLM'in çıkardığı alan bilgisiyle uygular.
+
+**Embedding puanlarının dar aralığı.** Bağlamsal temsillerin uzayda eşit dağılmadığı bilinmektedir [4]. Kullanılan E5 modelinin sayfası da puanların 0,7-1 aralığında toplanmasının beklenen bir davranış olduğunu, sıralamanın önemli olduğunu belirtir [5]. Bu yüzden burada mutlak puanlar değil, sıralamalar değerlendirilir.
+
+**Graf tabanlı arama.** GraphRAG [6] metinlerden varlık grafı çıkarıp toplulukları özetler. HippoRAG [7], sorgudaki kavramlardan başlayan Personalized PageRank ile dolaylı bağlı metinleri bulur. HippoRAG 2 [8] metinleri de grafa ekler. Bu yöntemler soru-cevap için tasarlanmıştır. Metin benzerliğini graf üzerinde yürüyüşle ölçmek ise daha eskidir: Ramage vd. [9], iki metnin yürüyüş dağılımlarını karşılaştırır. Buradaki graf yöntemi bu iki fikri birleştirir.
+
+## 3. Veri
+
+### 3.1 Kaynak
+
+Papers with Code arşivi [10]: 576.261 makalenin başlığı, özeti ve görev etiketleri. Lisans CC BY-SA 4.0.
+
+### 3.2 Alan ve işlev etiketleri
+
+Görev etiketleri elle iki gruba eşlendi:
+
+- **Alan:** "Intrusion Detection" → siber güvenlik, "Load Forecasting" → enerji gibi.
+- **İşlev:** "Anomaly Detection" → anomali tespiti, "Bayesian Optimization" → optimizasyon gibi.
+
+Seçim kuralları:
+
+1. Makalede tam bir alan ve tam bir işlev bulunur.
+2. Özet 150-400 kelimedir.
+3. Her alan-işlev hücresinde en az 8 aday vardır, hücre başına en fazla 10 makale rastgele seçilir.
+4. Her işlev en az 3 alanda, her alan en az 3 işlevde geçer.
+
+| Özellik | Değer |
+|---|---|
+| Makale | 815 |
+| Alan | 11 (tıp, otonom sürüş, finans, siber güvenlik, enerji, uydu görüntüsü, ilaç, pazarlama, robotik, trafik, haber ve sosyal medya) |
+| İşlev | 15 (anomali tespiti, segmentasyon, nesne tespiti, zaman serisi, pekiştirmeli öğrenme, federe öğrenme, açıklanabilirlik, kümeleme, aktif öğrenme, alan uyarlama, sentetik veri, graf öğrenmesi, optimizasyon, soru-cevap, az örnekle öğrenme) |
+| Dolu alan-işlev hücresi | 83 |
+| Ortalama özet uzunluğu | 204 kelime |
+
+### 3.3 Çift türleri
+
+Her makale sırayla sorgu olur, diğer 814 makale adaydır.
+
+| Tür | Alan | İşlev | Sorgu başına ortalama | İstenen konum |
+|---|---|---|---|---|
+| **Gerçek eş** | Aynı | Aynı | 8,8 | Üst |
+| **Kısmi benzer** | Aynı | Farklı | 83,6 | Orta |
+| **Tuzak** | Farklı | Aynı | 53,0 | Alt |
+| İlgisiz | Farklı | Farklı | Kalanlar | Alt |
+
+## 4. Yöntem
+
+```mermaid
+flowchart LR
+    M[Metin] --> E[E5 embedding] --> SM[Metin puanı]
+    M --> L[LLM ile çıkarma]
+    L --> A[Alan ve sektör] --> SA[Alan puanı veya kapısı]
+    L --> F[İşlev] --> SF[İşlev puanı]
+    L --> T[Triple grafı] --> SG[Ortaklık veya yürüyüş]
+    SM --> B[Birleşik sıralama]
+    SA --> B
+    SF --> B
+    SG --> B
+```
+
+### 4.1 Metin puanı
+
+Metinler (başlık + özet) `multilingual-e5-large-instruct` ile vektöre çevrilir, benzerlik cosine ile ölçülür. Beş kullanım denendi: BM25, instruction'sız E5, yalnız sorgu tarafında genel retrieval instruction'ı, iki tarafta "benzer projeleri getir" (**taban**) ve iki tarafta "farklı alandaki aynı işlev eşleşme değildir" instruction'ı.
+
+### 4.2 Bilgi çıkarma
+
+`gpt-oss-20b`, her metinden JSON biçiminde beş bilgi çıkarır: özel alan, geniş sektör, işlev, teknikler, varlıklar. Modele **test setindeki alan ve işlev listesi verilmez**. Örnek:
+
+```json
+{"domain": "traffic signal control", "industry": "transportation",
+ "function": "queue length prediction",
+ "technique": ["grey model", "fourier error correction"],
+ "entities": ["intersection", "vehicle arrival rate"]}
+```
+
+### 4.3 Alan bilgisini kullanma
+
+Puanlar önce her sorgu içinde z-puanına çevrilir:
+
+$$z_q(d) = \frac{s(q,d) - \mu_q}{\sigma_q}$$
+
+- **Metne yazma:** Çıkarılan bilgi metnin başına eklenir (`Domain: ... Function: ...`) ve embedding yeniden alınır. Yalnız alan ve yalnız işlev hâlleri ayrıca denendi.
+- **Alan puanı:** "sektör: alan" ifadesinin embedding benzerliği ağırlıkla eklenir. Alanı çıkarılamayan metinlerde bu terim sıfırdır.
+
+$$S(q,d) = z_q^{\text{metin}}(d) + w \cdot z_q^{\text{alan}}(d)$$
+
+- **Alan kapısı:** Alan puanı $\tau$ eşiğinin altındaki adaylar listenin sonuna atılır.
+
+### 4.4 Graf
+
+Düğümler metinler ve çıkarılan değerlerdir. Bir değerin ağırlığı nadirliğine ve türüne bağlıdır:
+
+$$w_v = \lambda_{\text{tür}(v)} \cdot \ln\left(1 + \frac{N}{\text{df}(v)}\right)$$
+
+Burada $N$ metin sayısı, $\text{df}(v)$ değerin geçtiği metin sayısıdır. $\lambda$ alan, sektör ve işlev için 1, teknik ve varlık için 0,5'tir. Aynı türden, karşılıklı en yakın üç komşu arasında yer alan ve merkezlenmiş cosine benzerliği en az 0,80 olan değerler ek kenarla bağlanır.
+
+- **Triple ortaklığı:** İki metnin değer kümeleri arasındaki ağırlıklı Jaccard benzerliği.
+
+$$J(a,b) = \frac{\sum_{v \in a \cap b} w_v}{\sum_{v \in a \cup b} w_v}$$
+
+- **Yürüyüş:** Metnin değerlerinden başlayan Personalized PageRank. $r$ başlangıç dağılımı, $M$ geçiş matrisi, $\alpha = 0{,}5$ başa dönme olasılığıdır. İki metnin benzerliği, $p$ dağılımlarının değer düğümleri üzerindeki cosine benzerliğidir.
+
+$$p = \alpha\, r + (1-\alpha)\, M p$$
+
+- **Birleşik sektör düğümü:** Farklı yazılmış sektör adları, embedding'leri üzerinden kümelenerek 12, 20 veya 35 düğümde toplanır. Aynı düğümdeki metinlerin puanına 1 eklenir. Kümeleme test etiketlerini görmez.
+
+## 5. Deney düzeni
+
+**Ölçütler**
+
+- **İlk 10'da tuzak** (düşük iyi): ilk 10 sonuçtaki tuzak oranı.
+- **İlk 10'da gerçek eş** (yüksek iyi): sorgu başına ortalama 8,8 eş olduğu için üst sınırı yaklaşık %88'dir.
+- **Eş > tuzak** (yüksek iyi): rastgele bir gerçek eşin rastgele bir tuzaktan yüksek puan alma olasılığı.
+- **nDCG@10 (2/1/0):** gerçek eş 2, kısmi benzer 1, diğerleri 0.
+
+**Ağırlık seçimi.** $w$ ve $\tau$, 5 parçalı çapraz doğrulamayla ve nDCG@10 (2/1/0) ölçütüyle seçildi. Parçalar alan-işlev hücrelerine göre ayrıldı. Her sorgu, ağırlığı seçilirken kullanılmayan parçada ölçüldü.
+
+**Belirsizlik.** Güven aralıkları (%95), 83 hücre üzerinden 5.000 tekrarlı bootstrap ile hesaplandı.
+
+**Rastgele sıralamada beklenen değerler:** gerçek eş %1,1, tuzak %6,5, doğru alan %11,4.
+
+## 6. Sonuçlar
+
+### 6.1 S1: Sorun ne kadar yaygın?
+
+| Yöntem | İlk 10'da tuzak | İlk sonucu tuzak olan sorgu | İlk 10'da gerçek eş | Eş > tuzak |
+|---|---|---|---|---|
+| BM25 | %18,2 | %13,5 | %21,8 | 0,755 |
+| E5, instruction yok | %14,3 | %10,3 | %28,7 | 0,831 |
+| E5, genel retrieval, tek taraf | %15,2 | %10,3 | %29,3 | 0,830 |
+| **E5, "benzer proje", iki taraf (taban)** | **%14,1** | **%8,8** | **%29,9** | **0,847** |
+| E5, "farklı alanı eşleştirme", iki taraf | %13,9 | %9,6 | %29,1 | 0,841 |
+
+Taban model, her on sonuçtan ortalama 1,4'ünde alanı karıştırıyor. Bu, rastgele sıralamadaki tuzak oranının iki katından fazla. İstenmeyen durumu instruction'da açıkça tarif etmek tabana göre anlamlı fark yaratmadı (−0,2 puan [−0,7, +0,2]).
+
+### 6.2 S2: Alan bilgisi yardımcı oluyor mu?
+
+Farklar tabana göre yüzde puandır.
+
+| Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+|---|---|---|---|---|
+| Taban | %14,1 | | %29,9 | |
+| Metin + BM25 | %14,0 | −0,1 [−0,7, +0,4] | %30,8 | +0,9 [+0,3, +1,5] |
+| Metin + işlev puanı | %14,2 | +0,2 [0,0, +0,3] | %29,8 | |
+| Metne yalnız işlev yazma † | %14,5 | +0,4 [−0,3, +1,2] | %30,0 | +0,1 [−0,8, +1,0] |
+| Metne alan ve işlev yazma | %9,9 | −4,2 [−5,2, −3,2] | %29,9 | 0,0 [−0,9, +0,9] |
+| **Metne yalnız alan yazma** † | **%9,0** | **−5,1 [−6,2, −4,1]** | **%29,5** | **−0,4 [−1,3, +0,5]** |
+| Metin + alan puanı | %8,5 | −5,5 [−6,6, −4,5] | %28,9 | −1,1 [−1,9, −0,1] |
+| **Alan kapısı** | **%7,0** | **−7,1 [−8,5, −5,8]** | **%28,8** | **−1,1 [−2,3, +0,1]** |
+
+† İlk sonuçlar görüldükten sonra eklenen ek analiz.
+
+- **Etkili olan bilgi alandır.** İşlevi eklemek tuzağı azaltmadı.
+- **Metne alan yazmak en dengeli seçenektir.** Tuzak yaklaşık üçte bir azaldı, gerçek eşlerde anlamlı kayıp görülmedi. Arama altyapısı değişmez, yalnız embedding'in girdisi değişir.
+- **Alan kapısı tuzağı yarıya indirdi.** Gerçek eşlerde küçük bir düşüş eğilimi var.
+
+**Alan ağırlığı bir tercihtir.** Ağırlık arttıkça tuzak azalır, ama listeye "aynı alan, farklı işlev" metinleri girer. Son sütun yalnız gerçek eşleri doğru sayar. Tablo tüm sorgular üzerinde hesaplandı, çapraz doğrulama içermez.
+
+| $w$ | İlk 10'da tuzak | nDCG@10 (yalnız gerçek eş) |
+|---|---|---|
+| 0 | %14,1 | 0,365 |
+| 0,1 | %12,4 | 0,366 |
+| 0,25 | %10,5 | 0,365 |
+| 0,5 | %8,5 | 0,353 |
+| 1 | %6,8 | 0,323 |
+| 2 | %5,8 | 0,290 |
+
+Kısmi benzerler de istenmiyorsa $w = 0{,}25$ civarı uygundur: tuzak dörtte bir azalırken gerçek eş sıralaması bozulmaz.
+
+### 6.3 S3: Graf ek fayda sağlıyor mu?
+
+| Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+|---|---|---|---|---|
+| Yalnız triple ortaklığı | %11,3 | −2,8 [−4,8, −0,9] | %15,9 | |
+| Yalnız yürüyüş | %11,1 | −3,1 [−5,3, −0,9] | %16,7 | |
+| Metin + triple ortaklığı | %12,9 | −1,1 [−1,7, −0,7] | %30,3 | +0,4 [−0,2, +1,0] |
+| Metin + yürüyüş | %12,5 | −1,6 [−2,1, −1,1] | %30,0 | +0,1 [−0,5, +0,8] |
+| Metin + birleşik sektör düğümü (12) † | %10,5 | −3,6 [−4,5, −2,8] | %30,1 | +0,2 [−0,5, +0,9] |
+| Metin + birleşik sektör düğümü (20) † | %10,0 | −4,0 [−5,0, −3,2] | %30,5 | +0,6 [−0,1, +1,3] |
+| **Metin + birleşik sektör düğümü (35)** † | **%9,7** | **−4,4 [−5,3, −3,5]** | **%30,5** | **+0,6 [−0,1, +1,4]** |
+
+Alan puanı, ham graf yürüyüşünden 3,9 puan [3,1, 4,8] daha az tuzak getirdi. Alan puanının yanına yürüyüş eklemek fayda sağlamadı: çapraz doğrulama beş parçanın hepsinde yürüyüş ağırlığını 0 seçti.
+
+**Teşhis.** Graf yalnız ortak düğüm varsa iki metni bağlar. 5.909 değerin %87,6'sı tek bir metinde geçiyor.
+
+| Ortak düğüm türü | Gerçek eşlerde | Tuzaklarda | Yorum |
+|---|---|---|---|
+| Sektör | %33,6 | %1,1 | Ayırt edici, ama kapsamı dar |
+| Alan | %9,0 | %0,0 | Çok özel, nadiren çakışıyor |
+| İşlev | %3,0 | %0,9 | Serbest yazıldığı için çakışmıyor |
+| Teknik | %21,0 | %21,9 | Tuzakları da aynı oranda bağlıyor |
+| Varlık | %4,4 | %0,8 | Çok özel |
+
+İki sorun öne çıkıyor:
+
+1. **Ad dağınıklığı.** Dil modeli ilaç alanı için `pharmaceutical`, `pharmaceuticals`, `drug discovery` ve `chemistry` yazdı. Sektör adları 35 düğümde birleştirilince ortak düğümü olan gerçek eşler %33,6'dan %59,6'ya çıktı, tuzaklar %2,7'de kaldı.
+2. **Teknik düğümleri.** Ortak teknik, gerçek eş ile tuzağı ayırmıyor.
+
+### 6.4 Hangi işlevler zor?
+
+| İşlev | Taban | Metin + alan puanı | Alan kapısı |
+|---|---|---|---|
+| Federe öğrenme | %40 | %30 | %22 |
+| Pekiştirmeli öğrenme | %21 | %9 | %9 |
+| Optimizasyon | %19 | %14 | %11 |
+| Açıklanabilirlik | %17 | %10 | %6 |
+| Segmentasyon | %16 | %8 | %9 |
+| Anomali tespiti | %14 | %12 | %9 |
+| Zaman serisi | %8 | %5 | %4 |
+
+Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) alanı en çok gölgeleyenler.
+
+### 6.5 Sağlamlık kontrolleri
+
+- **Karıştırma testi.** Alan bilgileri makaleler arasında rastgele dağıtılınca tuzak %15,0'a çıktı, gerçek eş %25,0'a düştü. Kazanç, alan bilgisinin içeriğinden geliyor.
+- **Etiket kontrolü.** Alanına ait bir anahtar kelimeyi metinde taşıyan %99'luk alt kümede sonuçlar neredeyse aynı kaldı.
+- **İlk sıra.** Alan puanıyla, ilk sonucu tuzak olan sorgular %8,8'den %5,6'ya indi. Bunun bedeli var: 18 sorguda tuzağın yerine gerçek eş geldi, 52 sorguda ilk sıradaki gerçek eş yerini başka bir metne bıraktı.
+
+## 7. Tartışma
+
+**Neden instruction yetmiyor?** Instruction, vektörün neyi vurgulayacağını yönlendirir, ama sonuç yine tek bir sayıdır. Teknik terimlerin baskın olduğu metinlerde bu yönlendirme zayıf kalıyor olabilir. Alan bilgisini açıkça metne yazmak veya ayrı puanlamak daha güçlü bir sinyal veriyor.
+
+**Neden graf beklenenden zayıf?** Graf yöntemleri, kavramların metinler arasında aynı adla geçtiğini varsayar. Serbest metin çıkarımında bu varsayım bozuluyor. Bulgular, graf algoritmasını geliştirmeden önce **değerleri standartlaştırmanın** daha öncelikli olduğunu düşündürüyor. Sabit bir sektör listesi veya ağacı doğal bir sonraki adımdır.
+
+**Pratik öneri**
+
+| İhtiyaç | Seçim |
+|---|---|
+| En az değişiklikle iyileştirme | Alanı metne yazıp embedding'i yeniden almak |
+| Yanlış alan kabul edilemez | Alan kapısı |
+| Sonucun açıklanabilmesi | Birleşik sektör düğümü: "ikisi de aynı sektörde" |
+
+**Maliyet.** 815 metinden bilgi çıkarma 0,094 $ tuttu, yani metin başına yaklaşık 0,0001 $. Yeni bir metin tek LLM çağrısı ister, eşleme sırasında LLM çalışmaz.
+
+## 8. Sınırlar
+
+- **Etiketler otomatik ve gürültülü.** Alan puanından sonra kalan tuzaklardan incelenen 6 örneğin 3'ünde dil modeli iki metne aynı ya da çok yakın alanı yazmıştı. Gerçek hata oranı raporlanandan düşük olabilir.
+- **Tek metin türü.** Metinler İngilizce, yapay zekâ ağırlıklı makale özetleridir. Başka dil ve türlerde doğrulanmalıdır.
+- **Alan-işlev eşlemesi elle yapıldı.** Farklı bir eşleme sonuçları değiştirebilir.
+- **Sonradan eklenen analizler.** † işaretli satırlar ilk sonuçlardan sonra denendi. Birleşik sektör düğümünün ağırlığı ayarlanmadı, 1 olarak sabitlendi.
+- **Dış bilgi yok.** Alanı yalnız bir kurum adından anlaşılan metinler bu sette sınanmadı.
+- **Tek model, tek koşu.** Bir embedding modeli ve bir dil modeli kullanıldı. Çok sayıda yöntem karşılaştırıldığı için küçük farklar temkinli okunmalıdır.
+
+## 9. Sonuç
+
+Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi.
+
+**Gelecek çalışmalar:** sabit bir sektör ağacından seçim yaptırmak, insan etiketli bir tuzak seti kurmak, kurum adından sektör bilgisi eklemek, başka dil ve embedding modelleriyle tekrarlamak.
+
+## 10. Yeniden üretme
+
+```
+notebooks/02_ayni_islev_farkli_alan.ipynb   Ana deney
+notebooks/01_oyun_benzerligi_sdr.ipynb      Ön deney (bkz. Ek)
+sonuclar/                                   Sonuç tabloları (CSV)
+requirements.txt                            Python paketleri
+```
+
+1. Notebook'u Google Colab'de aç, çalışma zamanını **T4 GPU** yap.
+2. Colab'in Gizli Anahtarlar bölümüne `OPENROUTER_API_KEY` ekle ve notebook erişimini aç. Anahtarı koda yazma.
+3. Hücreleri sırayla çalıştır. Veri otomatik iner, LLM harcaması `LIMIT_USD` ile sınırlanır.
+
+| Ayar | Değer |
+|---|---|
+| Embedding | `intfloat/multilingual-e5-large-instruct` (en fazla 512 token) |
+| Dil modeli | `openai/gpt-oss-20b`, Groq, OpenRouter üzerinden |
+| Rastgelelik tohumu | 42 |
+| Denenen $w$ değerleri | 0, 0,1, 0,25, 0,5, 0,75, 1, 1,5, 2, 3 |
+| Seçilen değerler | alan 0,5, alan kapısı 1,5, BM25 0,25, triple 0,1, yürüyüş 0,1 |
+
+`sonuclar/` klasöründeki sayılar notebook'ların ilk sürümünden alındı. Notebook'lar sonradan aynı mantıkla düzenlendi ve yapay veriyle sınandı, gerçek veriyle yeniden çalıştırılmadı. Dil modeli çıktısı değişebildiği için küçük farklar beklenir. Veri bu depoda yer almaz.
+
+## 11. Kaynaklar
+
+1. Ostendorff, M., Blume, T., Ruas, T., Gipp, B., Rehm, G. (2022). [Specialized Document Embeddings for Aspect-based Similarity of Research Papers](https://arxiv.org/abs/2203.14541). JCDL.
+2. Mysore, S., O'Gorman, T., McCallum, A., Zamani, H. (2021). [CSFCube: A Test Collection of Computer Science Research Articles for Faceted Query by Example](https://arxiv.org/abs/2103.12906). NeurIPS Datasets and Benchmarks.
+3. Deshpande, A. vd. (2023). [C-STS: Conditional Semantic Textual Similarity](https://arxiv.org/abs/2305.15093). EMNLP.
+4. Ethayarajh, K. (2019). [How Contextual are Contextualized Word Representations?](https://arxiv.org/abs/1909.00512)
+5. [multilingual-e5-large-instruct](https://huggingface.co/intfloat/multilingual-e5-large-instruct), model sayfası.
+6. Edge, D. vd. (2024). [From Local to Global: A Graph RAG Approach to Query-Focused Summarization](https://arxiv.org/abs/2404.16130).
+7. Jiménez Gutiérrez, B. vd. (2024). [HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models](https://arxiv.org/abs/2405.14831). NeurIPS.
+8. Jiménez Gutiérrez, B. vd. (2025). [From RAG to Memory: Non-Parametric Continual Learning for Large Language Models](https://arxiv.org/abs/2502.14802). ICML.
+9. Ramage, D., Rafferty, A. N., Manning, C. D. (2009). [Random Walks for Text Semantic Similarity](https://aclanthology.org/W09-3204.pdf). ACL-IJCNLP Workshop on Graph-based Methods for NLP.
+10. [Papers with Code arşivi](https://huggingface.co/datasets/pwc-archive/papers-with-abstracts), CC BY-SA 4.0.
+11. Ginzburg, D. vd. (2021). [Self-Supervised Document Similarity Ranking via Contextualized Language Models and Hierarchical Inference](https://arxiv.org/abs/2106.01186). Findings of ACL.
+
+## Ek: ön deney, video oyunu benzerliği
+
+Ana deneyden önce aynı yöntemler Microsoft SDR video oyunu setinde [11] denendi: 90 sorgu, uzman etiketli 800 benzer, 2.000 aday. Bütün metinler aynı alandan (oyun) olduğu için bu deney alan karışmasını **ölçmez**.
+
+*Zor Recall@10*, adında sorguyla ortak kelime olmayan doğruların ilk 10'da bulunma oranıdır (800 etiketin 616'sı).
+
+| Yöntem | nDCG@10 | Zor Recall@10 |
+|---|---|---|
+| BM25 | 0,413 | 0,232 |
+| E5, instruction yok | 0,418 | 0,227 |
+| E5, genel instruction, tek taraf | 0,444 | 0,247 |
+| E5, genel instruction, iki taraf | 0,487 | 0,283 |
+| **E5, işe özel instruction, iki taraf (taban)** | **0,534** | **0,333** |
+| Taban + BM25 | 0,541 | 0,363 |
+| Taban + triple ortaklığı | 0,543 | 0,362 |
+| Taban + yürüyüş | 0,534 | 0,359 |
+| Yalnız triple ortaklığı | 0,334 | 0,153 |
+| Yalnız yürüyüş | 0,311 | 0,146 |
+
+- **En büyük kazanç instruction kullanımından geldi.** İki tarafa eklemek +0,042 [+0,023, +0,062], işe göre yazmak +0,048 [+0,028, +0,067] nDCG getirdi. Aynı etki ana deneyde çok daha küçüktü.
+- **Etiketler eksik.** Tabanın ilk 10 sonucunun %60'ı, yalnız triple ve yalnız yürüyüşünkilerin %76 ve %78'i etiketsizdi. Etiketsiz sonuçlar yanlış sayıldığı için graf yöntemlerinin puanı olduğundan düşük olabilir.
