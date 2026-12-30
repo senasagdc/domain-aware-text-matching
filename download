@@ -1,0 +1,7 @@
+.env
+*.key
+__pycache__/
+.ipynb_checkpoints/
+alan_deneyi/
+eslesme_deneyi/
+video_games.txt
