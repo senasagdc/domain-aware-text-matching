@@ -1,118 +1,115 @@
-# Aynı işlev, farklı alan: embedding tabanlı metin eşlemede alan karışması
+# Same function, different domain: why embedding search matches the wrong projects
 
-> Madencilikte rota optimizasyonu ile yazılımda performans optimizasyonu benzer kelimelerle anlatılır, ama aynı işin projeleri değildir. Bu çalışma, embedding tabanlı aramanın bu iki durumu ne sıklıkta karıştırdığını ve hatanın nasıl azaltılabileceğini ölçer.
+> Route optimisation in mining and performance optimisation in software are described with similar words, but they are not the same kind of project. This study measures how often embedding-based search confuses such cases, tests several ways to fix it (including a HippoRAG-style knowledge graph), and traces where technology terms such as ".NET" get lost in a RAG + summary matching pipeline.
 
-## Özet
+## TL;DR
 
-Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi. Ek deneylerde yürüyüşün parametreleri çapraz doğrulamayla ayarlandı, sektör sabit bir listeden seçtirildi ve alan ipuçları metinden silinerek alanın yalnız dolaylı anlaşılabildiği koşullar kuruldu. Hiçbir koşulda yürüyüş, çıkarılan alanı doğrudan puanlamaya göre tuzakta anlamlı bir iyileşme sağlamadı: açık metinde çapraz doğrulama yürüyüş ağırlığını her parçada 0 seçti, alan ipuçları güçlü biçimde silindiğinde ise yürüyüş tuzağı 1,3-1,9 puan artırdı. Sektörü sabit bir listeden seçtirmek ise alan puanını iyileştirdi (%7,7, gerçek eşte kayıp yok). Son olarak 192 Türkçe sentetik proje dokümanında, parçala-getir-özetle hattının teknoloji bilgisini nerede kaybettiği ölçüldü: teknoloji adı getirilen parçaların yalnız %12,5'inde, özetlerin %10,2'sinde kaldı. Kayıp özetleyiciden değil, genel sorgunun teknoloji bölümünü getirmemesinden geliyor. Dokümanın tamamından çıkarılan kanıtlı form, gerçek teknoloji ailesini adı hiç geçmeyen projeler dahil dokümanların %97'sinde yakaladı. Aynı 192 projede yöntemlerin eşleştirme başarısını karşılaştırmak ve HippoRAG'in hata türünü teşhis etmek, önbellek kaybı ve bütçe yüzünden tamamlanamadı.
+- **The problem is real.** With a strong multilingual embedding model (`multilingual-e5-large-instruct`), **14.1%** of the top-10 results are "traps": papers that do the same thing (e.g. anomaly detection) in a *different* domain (e.g. medicine instead of cyber-security). Telling the model "don't match other domains" in the instruction does not help (13.9%).
+- **A simple fix works.** Let an LLM extract the domain of each text and use it explicitly. Writing it into the text cuts traps to **9.0%**; scoring it separately to **7.7%** (with a fixed sector list); dropping candidates from other domains to **7.0%**, with little or no loss of true matches.
+- **The knowledge graph does not add value here.** A HippoRAG-style graph walk (Personalized PageRank) reduced traps only to 12.5%. When tuned, combined with the domain score, or tested on texts where the domain is hidden, it never beat scoring the domain directly.
+- **In long project documents, the technology disappears at the retrieval step.** In a "chunk → retrieve 3 chunks → summarise → embed" pipeline, the technology name survives in only **12.5%** of the retrieved chunks and **10.2%** of the summaries. Reading the full document into an evidence-backed form keeps it in **~97%** of cases.
 
-**Anahtar kelimeler:** metin benzerliği, yöne dayalı benzerlik, embedding, bilgi grafı, Personalized PageRank, LLM ile bilgi çıkarma
+![Wrong-domain results in the top 10, by method](figures/fig1_trap_rate.png)
 
-## İçindekiler
+*Grey: text-only search. Orange: graph methods. Blue: methods that use the domain extracted by an LLM. True-match rates stay at 28.8-30.5% for all non-grey methods (baseline 29.9%). The "fixed sector list" bar comes from the rerun in Section 6.4, whose baseline is also 14.1%.*
 
-1. [Giriş](#1-giriş)
-2. [İlgili çalışmalar](#2-ilgili-çalışmalar)
-3. [Veri](#3-veri)
-4. [Yöntem](#4-yöntem)
-5. [Deney düzeni](#5-deney-düzeni)
-6. [Sonuçlar](#6-sonuçlar)
-7. [Tartışma](#7-tartışma)
-8. [Sınırlar](#8-sınırlar)
-9. [Sonuç](#9-sonuç)
-10. [Yeniden üretme](#10-yeniden-üretme)
-11. [Kaynaklar](#11-kaynaklar)
-12. [Ek: ön deney](#ek-ön-deney-video-oyunu-benzerliği)
+## Contents
 
-## 1. Giriş
+1. [The problem](#1-the-problem)
+2. [Related work](#2-related-work)
+3. [Data](#3-data)
+4. [Methods](#4-methods)
+5. [Evaluation](#5-evaluation)
+6. [Results](#6-results)
+7. [Discussion](#7-discussion)
+8. [Limitations](#8-limitations)
+9. [Conclusion and next steps](#9-conclusion-and-next-steps)
+10. [Reproducing the results](#10-reproducing-the-results)
+11. [References](#11-references)
+12. [Appendix: pilot study on video games](#appendix-pilot-study-on-video-games)
 
-İki metnin benzer olup olmadığı, hangi yönden bakıldığına bağlıdır. "Trafikte federe öğrenme" ile "siber güvenlikte federe öğrenme" yöntem açısından yakındır, uygulama alanı açısından uzaktır. Benzer proje, benzer ürün veya benzer vaka arayan sistemlerde çoğu zaman aranan şey ikisinin birden tutmasıdır.
+A shorter Turkish summary is in [RAPOR.md](RAPOR.md).
 
-Tek vektörlü embedding bu ayrımı açıkça yapmaz. Baskın bir teknik terim, alan farkını gölgede bırakabilir. Taban modelin en üst sıraya koyduğu yanlış eşlerden üçü:
+## 1. The problem
 
-| Sorgu | Modelin ilk sonucu | Ortak olan | Farklı olan |
+Whether two texts are similar depends on the point of view. "Federated learning for traffic" and "federated learning for cyber-security" are close in method and far apart in application. Systems that look for similar projects, products or cases usually need both to match.
+
+A single embedding vector does not separate these aspects. A dominant technical term can hide the difference in domain. Three of the baseline model's top-ranked wrong matches:
+
+| Query | Model's first result | Shared | Different |
 |---|---|---|---|
-| Trafik: parçacık sürüsüyle federe öğrenme | Siber güvenlik: sürü zekâsıyla federe öğrenme | Teknik | Alan |
-| Siber güvenlik: Isolation Forest ile anomali tespiti | Tıp: Random Forest ile anormallik tespiti | Teknik | Alan |
-| Otonom sürüş: anlamsal harita | Robotik: anlamsal harita | İşlev | Alan |
+| Traffic: federated learning with particle swarms | Cyber-security: federated learning with swarm intelligence | Technique | Domain |
+| Cyber-security: anomaly detection with Isolation Forest | Medicine: anomaly detection with Random Forest | Technique | Domain |
+| Autonomous driving: semantic maps | Robotics: semantic maps | Function | Domain |
 
-Bu çalışma üç soruyu yanıtlar:
+**Research questions**
 
-- **S1.** Embedding tabanlı arama, aynı işlevli ama farklı alanlı metinleri ne sıklıkta öne çıkarır?
-- **S2.** Alan bilgisini ayrıca kullanmak bu hatayı, gerçek eşleri kaybetmeden azaltır mı?
-- **S3.** Aynı bilgiyi graf olarak kullanmak ek fayda sağlar mı?
-- **S4.** Uzun proje dokümanlarında teknoloji bilgisi parçala-getir-özetle hattının hangi adımında kayboluyor?
+- **Q1.** How often does embedding search rank same-function, different-domain texts near the top?
+- **Q2.** Does using the domain explicitly reduce this error without losing true matches?
+- **Q3.** Does representing the same information as a graph (HippoRAG-style) add anything?
+- **Q4.** In long project documents, where in a chunk-retrieve-summarise pipeline is technology information lost?
 
-**Katkılar:** (1) alan karışmasını doğrudan ölçen, tuzak çiftleri tanımlı bir test kurgusu, (2) LLM'siz, LLM destekli ve graf tabanlı yöntemlerin aynı düzende karşılaştırması, (3) grafın neden zayıf kaldığının teşhisi ve basit bir düzeltme.
+**Contributions:** (1) a test design with explicit "trap" pairs that measures domain confusion directly; (2) a side-by-side comparison of LLM-free, LLM-assisted and graph-based methods under the same protocol; (3) a diagnosis of why the graph stays weak; (4) a step-by-step measurement of term loss in a RAG + summary pipeline.
 
-## 2. İlgili çalışmalar
+## 2. Related work
 
-**Yöne dayalı benzerlik.** Ostendorff vd. [1], makaleleri görev, yöntem ve veri seti yönlerine göre ayrı embedding'lerle temsil eder ve genel embedding'lerin bazı yönlere örtük olarak ağırlık verdiğini gösterir. CSFCube [2], bir makaleyi belirli bir yönüne göre aramak için uzman etiketli bir test koleksiyonudur. C-STS [3], cümle benzerliğini verilen bir koşula göre tanımlar. Bu çalışma aynı fikri eğitim yapmadan, LLM'in çıkardığı alan bilgisiyle uygular.
+**Aspect-based similarity.** Ostendorff et al. [1] represent papers with separate embeddings per aspect (task, method, dataset) and show that generic embeddings implicitly favour some aspects. CSFCube [2] is an expert-labelled collection for searching papers by a given facet. C-STS [3] defines sentence similarity under a stated condition. This study applies the same idea without training, using the domain extracted by an LLM.
 
-**Embedding puanlarının dar aralığı.** Bağlamsal temsillerin uzayda eşit dağılmadığı bilinmektedir [4]. Kullanılan E5 modelinin sayfası da puanların 0,7-1 aralığında toplanmasının beklenen bir davranış olduğunu, sıralamanın önemli olduğunu belirtir [5]. Bu yüzden burada mutlak puanlar değil, sıralamalar değerlendirilir.
+**Narrow score range.** Contextual embeddings are known not to spread evenly in space [4]. The E5 model card also notes that scores cluster in 0.7-1 and that the ranking is what matters [5]. Rankings, not absolute scores, are evaluated here.
 
-**Graf tabanlı arama.** GraphRAG [6] metinlerden varlık grafı çıkarıp toplulukları özetler. HippoRAG [7], sorgudaki kavramlardan başlayan Personalized PageRank ile dolaylı bağlı metinleri bulur. HippoRAG 2 [8] metinleri de grafa ekler. Bu yöntemler soru-cevap için tasarlanmıştır. Metin benzerliğini graf üzerinde yürüyüşle ölçmek ise daha eskidir: Ramage vd. [9], iki metnin yürüyüş dağılımlarını karşılaştırır. Buradaki graf yöntemi bu iki fikri birleştirir.
+**Graph-based retrieval.** GraphRAG [6] builds an entity graph and summarises communities. HippoRAG [7] finds indirectly related texts with Personalized PageRank starting from the query's concepts; HippoRAG 2 [8] also adds passages to the graph. These methods were designed for question answering. Measuring text similarity with random walks is older: Ramage et al. [9] compare the walk distributions of two texts. The graph method here combines these two ideas.
 
-## 3. Veri
+## 3. Data
 
-### 3.1 Kaynak
+### 3.1 Research papers (Q1-Q3)
 
-Papers with Code arşivi [10]: 576.261 makalenin başlığı, özeti ve görev etiketleri. Lisans CC BY-SA 4.0.
+Source: the Papers with Code archive [10] (576,261 papers with title, abstract and task tags; CC BY-SA 4.0). Task tags were mapped by hand to a **domain** (e.g. "Intrusion Detection" → cyber-security) and a **function** (e.g. "Anomaly Detection" → anomaly detection).
 
-### 3.2 Alan ve işlev etiketleri
+Selection rules: exactly one domain and one function per paper; abstract of 150-400 words; at least 8 candidates per domain-function cell, at most 10 sampled; every function in at least 3 domains and every domain with at least 3 functions.
 
-Görev etiketleri elle iki gruba eşlendi:
-
-- **Alan:** "Intrusion Detection" → siber güvenlik, "Load Forecasting" → enerji gibi.
-- **İşlev:** "Anomaly Detection" → anomali tespiti, "Bayesian Optimization" → optimizasyon gibi.
-
-Seçim kuralları:
-
-1. Makalede tam bir alan ve tam bir işlev bulunur.
-2. Özet 150-400 kelimedir.
-3. Her alan-işlev hücresinde en az 8 aday vardır, hücre başına en fazla 10 makale rastgele seçilir.
-4. Her işlev en az 3 alanda, her alan en az 3 işlevde geçer.
-
-| Özellik | Değer |
+| Property | Value |
 |---|---|
-| Makale | 815 |
-| Alan | 11 (tıp, otonom sürüş, finans, siber güvenlik, enerji, uydu görüntüsü, ilaç, pazarlama, robotik, trafik, haber ve sosyal medya) |
-| İşlev | 15 (anomali tespiti, segmentasyon, nesne tespiti, zaman serisi, pekiştirmeli öğrenme, federe öğrenme, açıklanabilirlik, kümeleme, aktif öğrenme, alan uyarlama, sentetik veri, graf öğrenmesi, optimizasyon, soru-cevap, az örnekle öğrenme) |
-| Dolu alan-işlev hücresi | 83 |
-| Ortalama özet uzunluğu | 204 kelime |
+| Papers | 815 |
+| Domains | 11 (medicine, autonomous driving, finance, cyber-security, energy, satellite imagery, pharma, marketing, robotics, traffic, news and social media) |
+| Functions | 15 (anomaly detection, segmentation, object detection, time series, reinforcement learning, federated learning, explainability, clustering, active learning, domain adaptation, synthetic data, graph learning, optimisation, question answering, few-shot learning) |
+| Filled domain-function cells | 83 |
+| Average abstract length | 204 words |
 
-### 3.3 Çift türleri
+Each paper serves as a query in turn; the other 814 are candidates:
 
-Her makale sırayla sorgu olur, diğer 814 makale adaydır.
-
-| Tür | Alan | İşlev | Sorgu başına ortalama | İstenen konum |
+| Pair type | Domain | Function | Per query (avg.) | Should rank |
 |---|---|---|---|---|
-| **Gerçek eş** | Aynı | Aynı | 8,8 | Üst |
-| **Kısmi benzer** | Aynı | Farklı | 83,6 | Orta |
-| **Tuzak** | Farklı | Aynı | 53,0 | Alt |
-| İlgisiz | Farklı | Farklı | Kalanlar | Alt |
+| **True match** | same | same | 8.8 | top |
+| **Partial match** | same | different | 83.6 | middle |
+| **Trap** | different | same | 53.0 | bottom |
+| Unrelated | different | different | rest | bottom |
 
-## 4. Yöntem
+### 3.2 Project documents (Q4)
+
+192 synthetic Turkish project documents: 8 sectors × 8 functions × 4 back-end families (.NET, Java, Python, Node.js), with 2 families × 3 projects in each (sector, function) cell. Documents average 1,109 words (~2,400 tokens) and mention the technology only in the "Technical Architecture" section. In 64 documents the language and framework are never named; the technology can only be inferred from clues such as "Entity Framework migrations" or "Maven dependencies". Leak check: 0/64 forbidden words in the indirect documents; technology in the architecture section in 128/128 explicit ones. Documents were generated with Gemini; every LLM step of the pipeline under test used `gpt-oss-20b`.
+
+## 4. Methods
 
 ```mermaid
 flowchart LR
-    M[Metin] --> E[E5 embedding] --> SM[Metin puanı]
-    M --> L[LLM ile çıkarma]
-    L --> A[Alan ve sektör] --> SA[Alan puanı veya kapısı]
-    L --> F[İşlev] --> SF[İşlev puanı]
-    L --> T[Triple grafı] --> SG[Ortaklık veya yürüyüş]
-    SM --> B[Birleşik sıralama]
+    M[Text] --> E[E5 embedding] --> SM[Text score]
+    M --> L[LLM extraction]
+    L --> A[Domain and sector] --> SA[Domain score or gate]
+    L --> F[Function] --> SF[Function score]
+    L --> T[Triple graph] --> SG[Overlap or walk]
+    SM --> B[Combined ranking]
     SA --> B
     SF --> B
     SG --> B
 ```
 
-### 4.1 Metin puanı
+### 4.1 Text score
 
-Metinler (başlık + özet) `multilingual-e5-large-instruct` ile vektöre çevrilir, benzerlik cosine ile ölçülür. Beş kullanım denendi: BM25, instruction'sız E5, yalnız sorgu tarafında genel retrieval instruction'ı, iki tarafta "benzer projeleri getir" (**taban**) ve iki tarafta "farklı alandaki aynı işlev eşleşme değildir" instruction'ı.
+Texts (title + abstract) are embedded with `multilingual-e5-large-instruct` and compared with cosine similarity. Five variants were tested: BM25; E5 without instruction; a generic retrieval instruction on the query side only; "retrieve similar projects" on both sides (**baseline**); and an instruction saying "the same function in a different domain is not a match" on both sides.
 
-### 4.2 Bilgi çıkarma
+### 4.2 Information extraction
 
-`gpt-oss-20b`, her metinden JSON biçiminde beş bilgi çıkarır: özel alan, geniş sektör, işlev, teknikler, varlıklar. Modele **test setindeki alan ve işlev listesi verilmez**. Örnek:
+`gpt-oss-20b` extracts five fields as JSON: specific domain, broad sector, function, techniques and entities. **The model is not given the test set's domain or function lists.** Example:
 
 ```json
 {"domain": "traffic signal control", "industry": "transportation",
@@ -121,342 +118,329 @@ Metinler (başlık + özet) `multilingual-e5-large-instruct` ile vektöre çevri
  "entities": ["intersection", "vehicle arrival rate"]}
 ```
 
-### 4.3 Alan bilgisini kullanma
+### 4.3 Using the domain
 
-Puanlar önce her sorgu içinde z-puanına çevrilir:
+Scores are first converted to z-scores within each query: $z_q(d) = (s(q,d) - \mu_q)/\sigma_q$.
 
-$$z_q(d) = \frac{s(q,d) - \mu_q}{\sigma_q}$$
+- **Write into the text:** the extracted fields are prepended (`Domain: ... Function: ...`) and the text is re-embedded. Domain-only and function-only versions were also tested.
+- **Domain score:** the embedding similarity of "sector: domain" is added with a weight $w$: $S(q,d) = z_q^{\text{text}}(d) + w \cdot z_q^{\text{domain}}(d)$. Texts without an extracted domain get 0.
+- **Domain gate:** candidates whose domain score is below a threshold $\tau$ are moved to the end of the list.
 
-- **Metne yazma:** Çıkarılan bilgi metnin başına eklenir (`Domain: ... Function: ...`) ve embedding yeniden alınır. Yalnız alan ve yalnız işlev hâlleri ayrıca denendi.
-- **Alan puanı:** "sektör: alan" ifadesinin embedding benzerliği ağırlıkla eklenir. Alanı çıkarılamayan metinlerde bu terim sıfırdır.
+### 4.4 Graph
 
-$$S(q,d) = z_q^{\text{metin}}(d) + w \cdot z_q^{\text{alan}}(d)$$
+Nodes are texts and extracted values. A value's weight depends on its rarity and type: $w_v = \lambda_{\text{type}(v)} \cdot \ln(1 + N/\text{df}(v))$, with $\lambda = 1$ for domain, sector and function and $0.5$ for technique and entity. Values of the same type that are mutual top-3 neighbours with centred cosine ≥ 0.80 get a synonym edge.
 
-- **Alan kapısı:** Alan puanı $\tau$ eşiğinin altındaki adaylar listenin sonuna atılır.
+- **Triple overlap:** weighted Jaccard similarity between the value sets of two texts.
+- **Walk (HippoRAG-style):** Personalized PageRank from a text's values, $p = \alpha r + (1-\alpha) M p$ with $\alpha = 0.5$. Two texts are compared by the cosine of their walk distributions over value nodes.
+- **Merged sector nodes:** differently spelled sector names are clustered by embedding into 12, 20 or 35 nodes; texts in the same node get +1. The clustering never sees test labels.
 
-### 4.4 Graf
+### 4.5 Project-document pipeline (Q4)
 
-Düğümler metinler ve çıkarılan değerlerdir. Bir değerin ağırlığı nadirliğine ve türüne bağlıdır:
+- **Current-system imitation:** split each document into ~170-word chunks (8.2 per project), retrieve the 3 closest chunks to a generic "describe the project" query, summarise them with `gpt-oss-20b`, embed the summary.
+- **Evidence form:** `gpt-oss-20b` reads the whole document and fills in function, sector (from a fixed list of 8) and technologies, each with a supporting sentence from the text. Technologies are linked to a tree (family > language > framework).
 
-$$w_v = \lambda_{\text{tür}(v)} \cdot \ln\left(1 + \frac{N}{\text{df}(v)}\right)$$
+## 5. Evaluation
 
-Burada $N$ metin sayısı, $\text{df}(v)$ değerin geçtiği metin sayısıdır. $\lambda$ alan, sektör ve işlev için 1, teknik ve varlık için 0,5'tir. Aynı türden, karşılıklı en yakın üç komşu arasında yer alan ve merkezlenmiş cosine benzerliği en az 0,80 olan değerler ek kenarla bağlanır.
+**Metrics (Q1-Q3)**
 
-- **Triple ortaklığı:** İki metnin değer kümeleri arasındaki ağırlıklı Jaccard benzerliği.
+- **Traps in top 10** (lower is better): share of traps among the first 10 results.
+- **True matches in top 10** (higher is better): with 8.8 true matches per query, the ceiling is about 88%.
+- **Match > trap** (higher is better): probability that a random true match outranks a random trap.
+- **nDCG@10 (2/1/0):** true match 2, partial match 1, others 0.
 
-$$J(a,b) = \frac{\sum_{v \in a \cap b} w_v}{\sum_{v \in a \cup b} w_v}$$
+**Weight selection.** $w$ and $\tau$ were chosen by 5-fold cross-validation on nDCG@10, with folds split by domain-function cell; each query is evaluated in the fold not used to pick its weight.
 
-- **Yürüyüş:** Metnin değerlerinden başlayan Personalized PageRank. $r$ başlangıç dağılımı, $M$ geçiş matrisi, $\alpha = 0{,}5$ başa dönme olasılığıdır. İki metnin benzerliği, $p$ dağılımlarının değer düğümleri üzerindeki cosine benzerliğidir.
+**Uncertainty.** 95% confidence intervals from 5,000 bootstrap resamples over the 83 cells.
 
-$$p = \alpha\, r + (1-\alpha)\, M p$$
+**Random-order reference:** true match 1.1%, trap 6.5%, correct domain 11.4%.
 
-- **Birleşik sektör düğümü:** Farklı yazılmış sektör adları, embedding'leri üzerinden kümelenerek 12, 20 veya 35 düğümde toplanır. Aynı düğümdeki metinlerin puanına 1 eklenir. Kümeleme test etiketlerini görmez.
+## 6. Results
 
-## 5. Deney düzeni
+### 6.1 Q1: How common is the problem?
 
-**Ölçütler**
-
-- **İlk 10'da tuzak** (düşük iyi): ilk 10 sonuçtaki tuzak oranı.
-- **İlk 10'da gerçek eş** (yüksek iyi): sorgu başına ortalama 8,8 eş olduğu için üst sınırı yaklaşık %88'dir.
-- **Eş > tuzak** (yüksek iyi): rastgele bir gerçek eşin rastgele bir tuzaktan yüksek puan alma olasılığı.
-- **nDCG@10 (2/1/0):** gerçek eş 2, kısmi benzer 1, diğerleri 0.
-
-**Ağırlık seçimi.** $w$ ve $\tau$, 5 parçalı çapraz doğrulamayla ve nDCG@10 (2/1/0) ölçütüyle seçildi. Parçalar alan-işlev hücrelerine göre ayrıldı. Her sorgu, ağırlığı seçilirken kullanılmayan parçada ölçüldü.
-
-**Belirsizlik.** Güven aralıkları (%95), 83 hücre üzerinden 5.000 tekrarlı bootstrap ile hesaplandı.
-
-**Rastgele sıralamada beklenen değerler:** gerçek eş %1,1, tuzak %6,5, doğru alan %11,4.
-
-## 6. Sonuçlar
-
-### 6.1 S1: Sorun ne kadar yaygın?
-
-| Yöntem | İlk 10'da tuzak | İlk sonucu tuzak olan sorgu | İlk 10'da gerçek eş | Eş > tuzak |
+| Method | Traps in top 10 | Queries whose first result is a trap | True matches in top 10 | Match > trap |
 |---|---|---|---|---|
-| BM25 | %18,2 | %13,5 | %21,8 | 0,755 |
-| E5, instruction yok | %14,3 | %10,3 | %28,7 | 0,831 |
-| E5, genel retrieval, tek taraf | %15,2 | %10,3 | %29,3 | 0,830 |
-| **E5, "benzer proje", iki taraf (taban)** | **%14,1** | **%8,8** | **%29,9** | **0,847** |
-| E5, "farklı alanı eşleştirme", iki taraf | %13,9 | %9,6 | %29,1 | 0,841 |
+| BM25 | 18.2% | 13.5% | 21.8% | 0.755 |
+| E5, no instruction | 14.3% | 10.3% | 28.7% | 0.831 |
+| E5, generic retrieval, query side | 15.2% | 10.3% | 29.3% | 0.830 |
+| **E5, "similar projects", both sides (baseline)** | **14.1%** | **8.8%** | **29.9%** | **0.847** |
+| E5, "don't match other domains", both sides | 13.9% | 9.6% | 29.1% | 0.841 |
 
-Taban model, her on sonuçtan ortalama 1,4'ünde alanı karıştırıyor. Bu, rastgele sıralamadaki tuzak oranının iki katından fazla. İstenmeyen durumu instruction'da açıkça tarif etmek tabana göre anlamlı fark yaratmadı (−0,2 puan [−0,7, +0,2]).
+The baseline confuses the domain in about 1.4 of every 10 results, more than twice the random rate. Describing the unwanted case in the instruction made no significant difference (−0.2 points [−0.7, +0.2]).
 
-### 6.2 S2: Alan bilgisi yardımcı oluyor mu?
+### 6.2 Q2: Does the domain help?
 
-Farklar tabana göre yüzde puandır.
+Differences are percentage points versus the baseline.
 
-| Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+| Method | Traps in top 10 | Diff. | True matches in top 10 | Diff. |
 |---|---|---|---|---|
-| Taban | %14,1 | | %29,9 | |
-| Metin + BM25 | %14,0 | −0,1 [−0,7, +0,4] | %30,8 | +0,9 [+0,3, +1,5] |
-| Metin + işlev puanı | %14,2 | +0,2 [0,0, +0,3] | %29,8 | |
-| Metne yalnız işlev yazma † | %14,5 | +0,4 [−0,3, +1,2] | %30,0 | +0,1 [−0,8, +1,0] |
-| Metne alan ve işlev yazma | %9,9 | −4,2 [−5,2, −3,2] | %29,9 | 0,0 [−0,9, +0,9] |
-| **Metne yalnız alan yazma** † | **%9,0** | **−5,1 [−6,2, −4,1]** | **%29,5** | **−0,4 [−1,3, +0,5]** |
-| Metin + alan puanı | %8,5 | −5,5 [−6,6, −4,5] | %28,9 | −1,1 [−1,9, −0,1] |
-| **Alan kapısı** | **%7,0** | **−7,1 [−8,5, −5,8]** | **%28,8** | **−1,1 [−2,3, +0,1]** |
+| Baseline | 14.1% | | 29.9% | |
+| Text + BM25 | 14.0% | −0.1 [−0.7, +0.4] | 30.8% | +0.9 [+0.3, +1.5] |
+| Text + function score | 14.2% | +0.2 [0.0, +0.3] | 29.8% | |
+| Function written into text † | 14.5% | +0.4 [−0.3, +1.2] | 30.0% | +0.1 [−0.8, +1.0] |
+| Domain and function written into text | 9.9% | −4.2 [−5.2, −3.2] | 29.9% | 0.0 [−0.9, +0.9] |
+| **Domain only written into text** † | **9.0%** | **−5.1 [−6.2, −4.1]** | **29.5%** | **−0.4 [−1.3, +0.5]** |
+| Text + domain score | 8.5% | −5.5 [−6.6, −4.5] | 28.9% | −1.1 [−1.9, −0.1] |
+| **Domain gate** | **7.0%** | **−7.1 [−8.5, −5.8]** | **28.8%** | **−1.1 [−2.3, +0.1]** |
 
-† İlk sonuçlar görüldükten sonra eklenen ek analiz.
+† Added after the first results were seen.
 
-- **Etkili olan bilgi alandır.** İşlevi eklemek tuzağı azaltmadı.
-- **Metne alan yazmak en dengeli seçenektir.** Tuzak yaklaşık üçte bir azaldı, gerçek eşlerde anlamlı kayıp görülmedi. Arama altyapısı değişmez, yalnız embedding'in girdisi değişir.
-- **Alan kapısı tuzağı yarıya indirdi.** Gerçek eşlerde küçük bir düşüş eğilimi var.
+- **The domain is what helps.** Adding the function did not reduce traps.
+- **Writing the domain into the text is the most balanced option.** Traps drop by about a third with no significant loss of true matches, and the search infrastructure stays the same; only the embedding input changes.
+- **The domain gate halves traps**, with a small downward trend in true matches.
 
-**Alan ağırlığı bir tercihtir.** Ağırlık arttıkça tuzak azalır, ama listeye "aynı alan, farklı işlev" metinleri girer. Son sütun yalnız gerçek eşleri doğru sayar. Tablo tüm sorgular üzerinde hesaplandı, çapraz doğrulama içermez.
+**The domain weight is a trade-off.** A higher weight means fewer traps but more "same domain, different function" texts in the list. The last column counts only true matches as correct (all queries, no cross-validation).
 
-| $w$ | İlk 10'da tuzak | nDCG@10 (yalnız gerçek eş) |
+| $w$ | Traps in top 10 | nDCG@10 (true matches only) |
 |---|---|---|
-| 0 | %14,1 | 0,365 |
-| 0,1 | %12,4 | 0,366 |
-| 0,25 | %10,5 | 0,365 |
-| 0,5 | %8,5 | 0,353 |
-| 1 | %6,8 | 0,323 |
-| 2 | %5,8 | 0,290 |
+| 0 | 14.1% | 0.365 |
+| 0.1 | 12.4% | 0.366 |
+| 0.25 | 10.5% | 0.365 |
+| 0.5 | 8.5% | 0.353 |
+| 1 | 6.8% | 0.323 |
+| 2 | 5.8% | 0.290 |
 
-Kısmi benzerler de istenmiyorsa $w = 0{,}25$ civarı uygundur: tuzak dörtte bir azalırken gerçek eş sıralaması bozulmaz.
+If partial matches are also unwanted, $w \approx 0.25$ is a good choice: traps fall by a quarter and the true-match ranking is unchanged.
 
-### 6.3 S3: Graf ek fayda sağlıyor mu?
+### 6.3 Q3: Does the graph help?
 
-| Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+| Method | Traps in top 10 | Diff. | True matches in top 10 | Diff. |
 |---|---|---|---|---|
-| Yalnız triple ortaklığı | %11,3 | −2,8 [−4,8, −0,9] | %15,9 | |
-| Yalnız yürüyüş | %11,1 | −3,1 [−5,3, −0,9] | %16,7 | |
-| Metin + triple ortaklığı | %12,9 | −1,1 [−1,7, −0,7] | %30,3 | +0,4 [−0,2, +1,0] |
-| Metin + yürüyüş | %12,5 | −1,6 [−2,1, −1,1] | %30,0 | +0,1 [−0,5, +0,8] |
-| Metin + birleşik sektör düğümü (12) † | %10,5 | −3,6 [−4,5, −2,8] | %30,1 | +0,2 [−0,5, +0,9] |
-| Metin + birleşik sektör düğümü (20) † | %10,0 | −4,0 [−5,0, −3,2] | %30,5 | +0,6 [−0,1, +1,3] |
-| **Metin + birleşik sektör düğümü (35)** † | **%9,7** | **−4,4 [−5,3, −3,5]** | **%30,5** | **+0,6 [−0,1, +1,4]** |
+| Triple overlap only | 11.3% | −2.8 [−4.8, −0.9] | 15.9% | |
+| Walk only | 11.1% | −3.1 [−5.3, −0.9] | 16.7% | |
+| Text + triple overlap | 12.9% | −1.1 [−1.7, −0.7] | 30.3% | +0.4 [−0.2, +1.0] |
+| Text + walk | 12.5% | −1.6 [−2.1, −1.1] | 30.0% | +0.1 [−0.5, +0.8] |
+| Text + merged sector node (12) † | 10.5% | −3.6 [−4.5, −2.8] | 30.1% | +0.2 [−0.5, +0.9] |
+| Text + merged sector node (20) † | 10.0% | −4.0 [−5.0, −3.2] | 30.5% | +0.6 [−0.1, +1.3] |
+| **Text + merged sector node (35)** † | **9.7%** | **−4.4 [−5.3, −3.5]** | **30.5%** | **+0.6 [−0.1, +1.4]** |
 
-Alan puanı, ham graf yürüyüşünden 3,9 puan [3,1, 4,8] daha az tuzak getirdi. Alan puanının yanına yürüyüş eklemek fayda sağlamadı: çapraz doğrulama beş parçanın hepsinde yürüyüş ağırlığını 0 seçti.
+The domain score brought 3.9 points [3.1, 4.8] fewer traps than the raw graph walk. Adding the walk on top of the domain score did not help: cross-validation set the walk weight to 0 in all five folds.
 
-**Teşhis.** Graf yalnız ortak düğüm varsa iki metni bağlar. 5.909 değerin %87,6'sı tek bir metinde geçiyor.
+**Diagnosis.** A graph can only link two texts through a shared node, and 87.6% of the 5,909 values appear in just one text.
 
-| Ortak düğüm türü | Gerçek eşlerde | Tuzaklarda | Yorum |
-|---|---|---|---|
-| Sektör | %33,6 | %1,1 | Ayırt edici, ama kapsamı dar |
-| Alan | %9,0 | %0,0 | Çok özel, nadiren çakışıyor |
-| İşlev | %3,0 | %0,9 | Serbest yazıldığı için çakışmıyor |
-| Teknik | %21,0 | %21,9 | Tuzakları da aynı oranda bağlıyor |
-| Varlık | %4,4 | %0,8 | Çok özel |
+![Share of pairs that share a node, by node type](figures/fig3_shared_nodes.png)
 
-İki sorun öne çıkıyor:
+Two problems stand out:
 
-1. **Ad dağınıklığı.** Dil modeli ilaç alanı için `pharmaceutical`, `pharmaceuticals`, `drug discovery` ve `chemistry` yazdı. Sektör adları 35 düğümde birleştirilince ortak düğümü olan gerçek eşler %33,6'dan %59,6'ya çıktı, tuzaklar %2,7'de kaldı.
-2. **Teknik düğümleri.** Ortak teknik, gerçek eş ile tuzağı ayırmıyor.
+1. **Inconsistent names.** For pharma the LLM wrote `pharmaceutical`, `pharmaceuticals`, `drug discovery` and `chemistry`. Merging sector names into 35 nodes raised true matches with a shared node from 33.6% to 59.6%, while traps stayed at 2.7%.
+2. **Technique nodes.** A shared technique does not separate true matches from traps (21.0% vs 21.9%).
 
-### 6.4 S3 ek deneyleri: yürüyüş ayarlanırsa ve alan gizlenirse
+### 6.4 Q3 follow-up: tuning the walk and hiding the domain
 
-6.3'teki sonuç iki itiraza açıktı: yürüyüş tek bir ayarla denenmişti ve test setinde alan her metinde açıkça yazıyordu. Bu bölümdeki deneyler (`03_graf_yuruyusu_testleri.ipynb`) bu iki boşluğu kapatmak için tasarlandı.
+Section 6.3 was open to two objections: the walk was tested with a single setting, and the domain was stated openly in every text. These experiments (`03_graf_yuruyusu_testleri.ipynb`) close both gaps.
 
-**Düzen.**
+**Setup**
 
-- **Ayar.** Yürüyüşün başa dönme olasılığı $\alpha \in \{0{,}15, 0{,}3, 0{,}5, 0{,}7\}$, yakınlık eşiği $\in \{0{,}7, 0{,}8, 0{,}9\}$ ve ağırlığı 5 parçalı çapraz doğrulamayla seçildi. "Alan puanı + yürüyüş" birleşiminde yürüyüş ağırlığı 0 da seçilebiliyordu.
-- **Sabit sektör listesi.** Dil modeline sektör, test etiketlerinden bağımsız 30 maddelik genel bir listeden (sağlık, bankacılık ve finans, siber güvenlik, enerji, ulaşım ve lojistik...) seçtirildi. Listede olmayan 31 yanıt embedding ile en yakın maddeye bağlandı. Sektörün doğru alana denk gelme oranı serbest yazımda %24, sabit listede %77 oldu. Listedeki "earth observation" ve "robotics" maddeleri test alanlarına yakındır.
-- **Zayıf maske.** Dil modelinin alan başına ürettiği terimler ve PwC görev adları (486 terim) bütün metinlerde `[MASK]` ile değiştirildi. Metin başına ortalama 3,5 terim silindi.
-- **Güçlü maske.** Dil modeli her metinde alanı ele veren kelimeleri buldu, bunların birleşimi (5.240 terim) bütün metinlerden silindi. Metin başına ortalama 28,4 terim silindi.
-- **Alanın ne kadar gizlendiği**, dil modeline 11 alan arasından seçim yaptırılarak ölçüldü:
+- **Tuning.** The restart probability $\alpha \in \{0.15, 0.3, 0.5, 0.7\}$, the synonym threshold $\in \{0.7, 0.8, 0.9\}$ and the walk weight were chosen by 5-fold cross-validation. In "domain score + walk" the walk weight could also be 0.
+- **Fixed sector list.** The LLM chose the sector from a generic 30-item list (healthcare, banking and finance, cyber-security, energy, transport and logistics, ...) that is independent of the test labels; 31 off-list answers were mapped to the nearest item by embedding. The sector matched the true domain in 24% of texts with free text and 77% with the fixed list. Two list items ("earth observation", "robotics") are close to test domains.
+- **Weak mask.** The LLM's domain terms and the PwC task names (486 terms) were replaced with `[MASK]` in all texts (3.5 terms per text on average).
+- **Strong mask.** The LLM listed the words that give away the domain in each text; their union (5,240 terms) was removed from all texts (28.4 terms per text).
+- **How hidden is the domain?** Measured by asking the LLM to pick one of the 11 domains:
 
-| Metin | Alanı doğru tahmin | "Anlaşılmıyor" |
+| Text | Domain guessed correctly | "Can't tell" |
 |---|---|---|
-| Açık | %86,3 | |
-| Zayıf maske | %77,3 | %7,0 |
-| Güçlü maske | %59,1 | %15,3 |
+| Open | 86.3% | |
+| Weak mask | 77.3% | 7.0% |
+| Strong mask | 59.1% | 15.3% |
 
-**Sonuçlar.** Farklar, her koşulun kendi tabanına göre yüzde puandır.
+![Graph walk versus domain score as the domain is hidden](figures/fig2_graph_vs_domain.png)
 
-| Koşul | Yöntem | İlk 10'da tuzak | Fark | İlk 10'da gerçek eş | Fark |
+**Results** (differences versus each condition's own baseline)
+
+| Condition | Method | Traps in top 10 | Diff. | True matches in top 10 | Diff. |
 |---|---|---|---|---|---|
-| Açık metin | Taban | %14,1 | | %29,9 | |
-| | Metin + yürüyüş (ayarlı, serbest sektör) | %12,3 | −1,8 [−2,3, −1,2] | %30,2 | +0,3 [−0,3, +0,9] |
-| | Metin + alan puanı (serbest sektör) | %8,7 | −5,4 [−6,3, −4,4] | %28,7 | −1,2 [−2,0, −0,3] |
-| | **Metin + alan puanı (sabit liste)** | **%7,7** | **−6,4 [−7,6, −5,3]** | **%30,1** | **+0,2 [−0,8, +1,2]** |
-| | Alan kapısı (sabit liste) | %6,7 | −7,4 [−9,1, −5,9] | %29,4 | −0,5 [−2,1, +0,8] |
-| | Metin + yürüyüş (ayarlı, sabit liste) | %12,1 | −2,0 [−2,6, −1,4] | %30,4 | +0,4 [−0,2, +1,0] |
-| Zayıf maske | Taban | %21,3 | | %25,1 | |
-| | Metin + alan puanı (sabit liste) | %12,6 | −8,7 [−10,3, −7,2] | %26,7 | +1,7 [+0,6, +2,9] |
-| | Alan kapısı (sabit liste) | %10,5 | −10,7 [−12,9, −8,8] | %25,8 | +0,8 [−0,8, +2,4] |
-| | Metin + yürüyüş (ayarlı, sabit liste) | %15,8 | −5,4 [−7,0, −4,0] | %26,5 | +1,4 [+0,5, +2,4] |
-| | Metin + alan puanı + yürüyüş (sabit liste) | %11,6 | −9,6 [−11,4, −7,9] | %26,4 | +1,4 [+0,2, +2,7] |
-| Güçlü maske | Taban | %21,7 | | %8,9 | |
-| | Metin + alan puanı (sabit liste) | %14,2 | −7,6 [−9,1, −6,1] | %10,7 | +1,8 [+0,7, +2,9] |
-| | Alan kapısı (sabit liste) | %14,0 | −7,8 [−9,3, −6,2] | %10,7 | +1,8 [+0,6, +3,0] |
-| | Metin + yürüyüş (ayarlı, sabit liste) | %18,6 | −3,1 [−4,6, −1,6] | %10,7 | +1,8 [+0,8, +2,9] |
-| | Metin + alan puanı + yürüyüş (sabit liste) | %15,4 | −6,3 [−7,7, −5,0] | %11,1 | +2,2 [+1,2, +3,3] |
+| Open text | Baseline | 14.1% | | 29.9% | |
+| | Text + walk (tuned, free sector) | 12.3% | −1.8 [−2.3, −1.2] | 30.2% | +0.3 [−0.3, +0.9] |
+| | Text + domain score (free sector) | 8.7% | −5.4 [−6.3, −4.4] | 28.7% | −1.2 [−2.0, −0.3] |
+| | **Text + domain score (fixed list)** | **7.7%** | **−6.4 [−7.6, −5.3]** | **30.1%** | **+0.2 [−0.8, +1.2]** |
+| | Domain gate (fixed list) | 6.7% | −7.4 [−9.1, −5.9] | 29.4% | −0.5 [−2.1, +0.8] |
+| | Text + walk (tuned, fixed list) | 12.1% | −2.0 [−2.6, −1.4] | 30.4% | +0.4 [−0.2, +1.0] |
+| Weak mask | Baseline | 21.3% | | 25.1% | |
+| | Text + domain score (fixed list) | 12.6% | −8.7 [−10.3, −7.2] | 26.7% | +1.7 [+0.6, +2.9] |
+| | Domain gate (fixed list) | 10.5% | −10.7 [−12.9, −8.8] | 25.8% | +0.8 [−0.8, +2.4] |
+| | Text + walk (tuned, fixed list) | 15.8% | −5.4 [−7.0, −4.0] | 26.5% | +1.4 [+0.5, +2.4] |
+| | Text + domain score + walk (fixed list) | 11.6% | −9.6 [−11.4, −7.9] | 26.4% | +1.4 [+0.2, +2.7] |
+| Strong mask | Baseline | 21.7% | | 8.9% | |
+| | Text + domain score (fixed list) | 14.2% | −7.6 [−9.1, −6.1] | 10.7% | +1.8 [+0.7, +2.9] |
+| | Domain gate (fixed list) | 14.0% | −7.8 [−9.3, −6.2] | 10.7% | +1.8 [+0.6, +3.0] |
+| | Text + walk (tuned, fixed list) | 18.6% | −3.1 [−4.6, −1.6] | 10.7% | +1.8 [+0.8, +2.9] |
+| | Text + domain score + walk (fixed list) | 15.4% | −6.3 [−7.7, −5.0] | 11.1% | +2.2 [+1.2, +3.3] |
 
-**Karar kuralı.** Önceden belirlenen kural şuydu: "alan puanı + yürüyüş", yalnız alan puanına göre güven aralığı sıfırı içermeyen bir iyileşme sağlamıyorsa yürüyüş bu kurulumda ek değer sağlamıyor sayılır.
+**Decision rule (set in advance).** If "domain score + walk" does not improve on the domain score alone with a confidence interval excluding zero, the walk is considered to add no value in this setup.
 
-| Koşul | Tuzak farkı | Gerçek eş farkı | Seçilen yürüyüş ağırlığı |
+| Condition | Trap diff. | True-match diff. | Walk weight chosen |
 |---|---|---|---|
-| Açık metin, serbest | 0,0 | 0,0 | 5 parçanın 5'inde 0 |
-| Açık metin, sabit liste | 0,0 | 0,0 | 5 parçanın 5'inde 0 |
-| Zayıf maske, serbest | −0,2 [−0,6, +0,2] | +0,5 [+0,1, +0,9] | 0,1 |
-| Zayıf maske, sabit liste | **−0,9 [−1,4, −0,4]** | −0,3 [−0,7, +0,2] | 0,1 |
-| Güçlü maske, serbest | **+1,9 [+1,2, +2,6]** | +0,8 [+0,2, +1,4] | 0,1-0,25 |
-| Güçlü maske, sabit liste | **+1,3 [+0,8, +1,8]** | +0,4 [+0,1, +0,8] | 0,1 |
+| Open, free sector | 0.0 | 0.0 | 0 in 5 of 5 folds |
+| Open, fixed list | 0.0 | 0.0 | 0 in 5 of 5 folds |
+| Weak mask, free sector | −0.2 [−0.6, +0.2] | +0.5 [+0.1, +0.9] | 0.1 |
+| Weak mask, fixed list | **−0.9 [−1.4, −0.4]** | −0.3 [−0.7, +0.2] | 0.1 |
+| Strong mask, free sector | **+1.9 [+1.2, +2.6]** | +0.8 [+0.2, +1.4] | 0.1-0.25 |
+| Strong mask, fixed list | **+1.3 [+0.8, +1.8]** | +0.4 [+0.1, +0.8] | 0.1 |
 
-- **Açık metinde yürüyüş hiçbir şey eklemiyor.** Parametreler ayarlandığında da çapraz doğrulama yürüyüşü her parçada devre dışı bıraktı.
-- **Alan gizlendiğinde de yürüyüş öne geçmiyor.** Zayıf maskede 0,9 puanlık küçük bir kazanç var. Güçlü maskede ise yürüyüş tuzağı artırıp gerçek eşi biraz artırıyor, yani bir kazanç değil, bir takas. Tek başına kullanıldığında yürüyüş, her koşulda alan puanından 3,2 ile 4,5 puan daha fazla tuzak getirdi.
-- **Değer standartlaştırmanın faydası yürüyüşe değil alan puanına gidiyor.** Sabit liste, alan puanında tuzağı %8,7'den %7,7'ye indirdi ve gerçek eşteki 1,2 puanlık kaybı ortadan kaldırdı.
-- **Düğüm türü arttıkça yürüyüş kötüleşiyor.** Sabit listeyle yalnız sektör düğümleriyle yürüyüş tuzağı %9,1'de kaldı. İşlev eklenince %10,5'e, teknik eklenince %12,7'ye çıktı. Bu, 6.3'teki "teknik düğümleri tuzakları da bağlıyor" teşhisini doğruluyor. Yalnız sektör düğümleriyle yürüyüş, aynı sektöre +1 vermekten (%9,6) pek farklı değil.
+- **On open text the walk adds nothing**, even when tuned: cross-validation switched it off in every fold.
+- **With the domain hidden, the walk still does not take the lead.** The weak mask shows a small 0.9-point gain. Under the strong mask the walk adds traps while adding a few true matches: a trade-off, not a gain. On its own, the walk brought 3.2-4.5 points more traps than the domain score in every condition.
+- **Standardising values helps the domain score, not the walk.** The fixed list cut the domain score's traps from 8.7% to 7.7% and removed its 1.2-point true-match loss.
+- **More node types make the walk worse.** With the fixed list, a walk over sector nodes only stayed at 9.1% traps; adding functions raised it to 10.5%, adding techniques to 12.7%. This confirms the 6.3 diagnosis. A sector-only walk is about the same as giving +1 to the same sector (9.6%).
 
-**Yeniden üretim notu.** Bu bölümdeki koşu, ana deneyi de sıfırdan yeniden çalıştırdı. Bilgi çıkarma maliyeti (0,094 $), ortak düğüm oranları (sektör: gerçek eşte %33,6, tuzakta %1,1) ve işlev bazlı tuzak oranları 6.2, 6.3, 6.5 ve 6.6'dakilerle aynı çıktı. Birkaç oran onda bir puan düzeyinde farklı: örneğin metin + alan puanı %8,5 yerine %8,7. Bu bölümdeki farklar kendi koşusunun tabanına göre hesaplandı.
+**Reproduction note.** This run also re-ran the main experiment from scratch. Extraction cost ($0.094), shared-node rates (sector: 33.6% for true matches, 1.1% for traps) and per-function trap rates matched Sections 6.2, 6.3, 6.5 and 6.6. A few rates differ by a tenth of a point (e.g. text + domain score 8.7% instead of 8.5%). Differences in this section are against this run's own baseline.
 
-### 6.5 Hangi işlevler zor?
+### 6.5 Which functions are hardest?
 
-| İşlev | Taban | Metin + alan puanı | Alan kapısı |
+| Function | Baseline | Text + domain score | Domain gate |
 |---|---|---|---|
-| Federe öğrenme | %40 | %30 | %22 |
-| Pekiştirmeli öğrenme | %21 | %9 | %9 |
-| Optimizasyon | %19 | %14 | %11 |
-| Açıklanabilirlik | %17 | %10 | %6 |
-| Segmentasyon | %16 | %8 | %9 |
-| Anomali tespiti | %14 | %12 | %9 |
-| Zaman serisi | %8 | %5 | %4 |
+| Federated learning | 40% | 30% | 22% |
+| Reinforcement learning | 21% | 9% | 9% |
+| Optimisation | 19% | 14% | 11% |
+| Explainability | 17% | 10% | 6% |
+| Segmentation | 16% | 8% | 9% |
+| Anomaly detection | 14% | 12% | 9% |
+| Time series | 8% | 5% | 4% |
 
-Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) alanı en çok gölgeleyenler.
+Techniques with distinctive, dense vocabulary (federated learning above all) overshadow the domain the most.
 
-### 6.6 Sağlamlık kontrolleri
+### 6.6 Robustness checks
 
-- **Karıştırma testi.** Alan bilgileri makaleler arasında rastgele dağıtılınca tuzak %15,0'a çıktı, gerçek eş %25,0'a düştü. Kazanç, alan bilgisinin içeriğinden geliyor.
-- **Etiket kontrolü.** Alanına ait bir anahtar kelimeyi metinde taşıyan %99'luk alt kümede sonuçlar neredeyse aynı kaldı.
-- **İlk sıra.** Alan puanıyla, ilk sonucu tuzak olan sorgular %8,8'den %5,6'ya indi. Bunun bedeli var: 18 sorguda tuzağın yerine gerçek eş geldi, 52 sorguda ilk sıradaki gerçek eş yerini başka bir metne bıraktı.
+- **Shuffle test.** When domain fields were shuffled across papers, traps rose to 15.0% and true matches fell to 25.0%. The gain comes from the content of the domain information.
+- **Label check.** On the 99% subset whose text contains a keyword of its domain, results were almost unchanged.
+- **First position.** With the domain score, queries whose first result is a trap fell from 8.8% to 5.6%. There is a cost: in 18 queries a true match replaced a trap at the top, while in 52 queries a true match at the top gave way to another text.
 
-### 6.7 S4: Proje dokümanlarında teknoloji terimi nerede kayboluyor?
+### 6.7 Q4: Where is the technology term lost in project documents?
 
-Bu bölüm, çalışmanın çıkış noktası olan proje eşleştirme sistemine bakar. Sistem uzun proje dokümanlarını parçalar, RAG ile birkaç parça getirir, bunları LLM ile özetler ve özetleri embedding'le karşılaştırır. Pratikte ".NET", "C#" gibi teknoloji bilgisinin eşleştirmede kaybolduğu görülüyordu. Soru, bunun hangi adımda olduğu ve dokümandan kanıtlı bir form çıkarmanın bunu önleyip önlemediğidir.
+This section returns to the system that motivated the study: long project documents are chunked, a RAG step retrieves a few chunks, an LLM summarises them and the summaries are compared by embedding. In practice, technology information such as ".NET" or "C#" seemed to vanish from the matching. The question is at which step, and whether an evidence-backed form avoids it.
 
-**Kurulum.** 192 Türkçe sentetik proje dokümanı üretildi: 8 sektör × 8 işlev × 4 arka uç ailesi (.NET, Java, Python, Node.js), her (sektör, işlev) hücresinde 2 aile × 3 proje. Dokümanlar ortalama 1.109 kelime (yaklaşık 2.400 token). Teknoloji yalnız "Teknik Mimari" bölümünde geçiyor. Dokümanların 64'ünde dil ve çatı adı hiç yazılmadı, teknoloji yalnız ipuçlarından anlaşılıyor (dolaylı). Sızıntı kontrolü: dolaylı dokümanlarda yasak kelime 0/64, açık dokümanlarda teknoloji Teknik Mimari'de 128/128. Dokümanları Gemini üretti; incelenen sistemin bütün LLM adımları `gpt-oss-20b` ile yapıldı.
+![Where the technology term is lost](figures/fig4_term_loss.png)
 
-**Mevcut sistemin taklidi.** Doküman yaklaşık 170 kelimelik parçalara bölündü (proje başına 8,2 parça). Genel bir "projeyi anlat" sorgusuyla en yakın 3 parça E5 ile getirildi ve `gpt-oss-20b` 100-150 kelimelik bir özet yazdı. Teknoloji teriminin (aile adı, dil ya da çatı) her adımda metinde kalma oranı:
+Share of documents where the technology term (family, language or framework) is still present:
 
-| | Ham doküman | Getirilen 3 parça | Özet |
+| | Full document | 3 retrieved chunks | Summary |
 |---|---|---|---|
-| Teknoloji adı açık (128) | %100 | **%12,5** | **%10,2** |
-| Teknoloji dolaylı (64) | %25 | %0 | %0 |
+| Technology named (128) | 100% | **12.5%** | **10.2%** |
+| Technology only implied (64) | 25% | 0% | 0% |
 
-- **Kayıp getirme adımında.** Teknik Mimari parçası genel sorguyla açık dokümanların yalnız %26,6'sında getirildi. Teknoloji o bölümde yazdığı için özetleyici onu çoğunlukla hiç görmedi. Özetleme bunun üstüne küçük bir kayıp ekledi (%12,5 → %10,2). Veritabanı adı özetlerin %7'sinde kaldı.
-- **Aileler arasında büyük fark yok.** Özette .NET %12,5, Python %12,5, Node.js %9,4, Java %6,2. Örneklem küçük (aile başına 32 açık doküman).
-- **Dolaylı dokümanlarda** ham metindeki %25, Node.js projelerinin ipuçlarında geçen "TypeScript" kelimesinden geliyor (16/64); diğer ailelerin dil ve çatı adları bu dokümanlarda hiç yok. Parçalarda ve özette bu oran sıfıra düştü.
-- **Embedding de yardımcı olmuyor.** E5 dokümanın yalnız ilk 512 token'ını görüyor; Teknik Mimari bölümü bu sınırın dışında kalıyor. Tokenizer `.NET`'i `▁ . NET`, `C#`'ı `▁C #`, `Node.js`'i `▁No de . js` olarak bölüyor. Terimlerin E5 benzerlikleri sıkışık: C# ~ .NET 0,971, C# ~ Java 0,926, C# ~ PostgreSQL 0,889. Teknolojiler embedding uzayında birbirinden zor ayrılıyor.
+- **The loss happens at retrieval.** The generic query retrieved the Technical Architecture chunk for only 26.6% of explicit documents, so the summariser usually never saw the technology. Summarising added only a small further loss (12.5% → 10.2%). The database name survived in 7% of summaries.
+- **No large difference between families.** In summaries: .NET 12.5%, Python 12.5%, Node.js 9.4%, Java 6.2% (small samples, 32 explicit documents per family).
+- **Implied-technology documents:** the 25% in the raw text comes from the word "TypeScript" in the Node.js clues (16/64); the other families' language and framework names never appear. It drops to zero in chunks and summaries.
+- **The embedding does not help either.** E5 reads only the first 512 tokens, so the architecture section falls outside its window. The tokenizer splits `.NET` into `▁ . NET`, `C#` into `▁C #`, `Node.js` into `▁No de . js`. Term similarities are compressed: C# ~ .NET 0.971, C# ~ Java 0.926, C# ~ PostgreSQL 0.889, so technologies are hard to tell apart in embedding space.
 
-**Kanıtlı form.** `gpt-oss-20b` dokümanın tamamını okuyup işlev, sektör (sabit 8'lik listeden) ve teknolojileri, her biri için metinden bir kanıt cümlesiyle doldurdu. Teknolojiler bir teknoloji ağacına (aile > dil > çatı) bağlandı.
+**Evidence form**
 
-| Ölçüm | Değer |
+| Measure | Value |
 |---|---|
-| Gerçek aile, verilen aileler arasında: açık dokümanlar | %97,7 |
-| Gerçek aile, verilen aileler arasında: dolaylı dokümanlar | %96,9 |
-| Sektör doğru | %88,0 |
-| Ağaca bağlanamayan teknoloji değeri | %6,9 |
-| Kanıt cümlesi metinde birebir geçiyor: işlev / sektör / teknoloji | %89,6 / %92,2 / %72,6 |
+| True family among the listed families: explicit documents | 97.7% |
+| True family among the listed families: implied documents | 96.9% |
+| Sector correct | 88.0% |
+| Technology values not linked to the tree | 6.9% |
+| Evidence sentence found verbatim in the text: function / sector / technology | 89.6% / 92.2% / 72.6% |
 
-Form, RAG özetinin %10'da kaldığı teknoloji bilgisini neredeyse her dokümanda yakaladı; adı hiç geçmeyen projelerde bile aileyi ipuçlarından (ör. ORM ya da paket yöneticisi adı) doğru çıkardı. Kanıt cümleleri ise her zaman birebir değil: model teknoloji kanıtlarının dörtte birini kendi kelimeleriyle yazdı. Kanıtın metinde geçip geçmediği kodla denetlenmelidir. Bu doğruluk ölçüsü gevşektir: gerçek aile, modelin verdiği aileler arasındaysa doğru sayıldı. Model yalnız bir aile verme oranı açık dokümanlarda %19,5, dolaylı dokümanlarda %46,9; kalan dokümanlarda gerçek aileyle birlikte başka aileler de yazdı. Eşleştirmede bu fazladan aileler yanlış eşlere yol açabilir.
+The form captured the technology that the RAG summary lost, even for projects that never name it, by inferring the family from clues such as ORM or package-manager names. Two caveats. The accuracy measure is lenient: it counts as correct when the true family is among those the model listed. The model gave a single family in only 19.5% of explicit and 46.9% of implied documents, and extra families could lead to wrong matches. Evidence sentences are not always verbatim either: about a quarter of the technology evidence was paraphrased, so the evidence should be checked against the text in code.
 
-**HippoRAG grafı.** OpenIE ile 2.926 düğüm, 6.745 triple kenarı ve 759 eş anlam kenarı çıktı. Düğümlerin %76,6'sı tek bir belgede geçiyor. Bu, iki projeyi graf üzerinden bağlayacak ortak düğümlerin az olduğu anlamına geliyor ve 6.3-6.4'teki zayıflığın bir nedeni olabilir. Bu bir yapı gözlemidir; HippoRAG'in bu sette eşleştirme başarısı ölçülmedi (aşağıya bakın).
+**HippoRAG graph.** OpenIE produced 2,926 nodes, 6,745 triple edges and 759 synonym edges; 76.6% of the nodes appear in a single document. Few shared nodes means few graph paths between projects, which may explain part of the weakness seen in 6.3-6.4. This is a structural observation: HippoRAG's matching accuracy was not measured on this set (see below).
 
-**Ölçülemeyenler.** Plan, aynı 192 projede mevcut sistemi, HippoRAG'i, HippoRAG 2 benzeri bir sürümü ve form + ağaç + LLM sıralamayı nDCG@10 ile karşılaştırmak ve HippoRAG'in hatasının yanlış proje getirmek mi yoksa doğruyu kaçırmak mı olduğunu ilk 10'un içeriğine bakarak teşhis etmekti. LLM sıralama T1 ve T2'de 192/192, T3'te 34/192 sorgu için tamamlandı; ardından Colab çalışma zamanı koptu ve önbellek, sonuçlar yazdırılmadan silindi. Bütçe yeniden koşuya yetmedi. Bu karşılaştırma için kod hazır ve sahte veriyle sınandı (`04_proje_eslestirme_terim_kaybi.ipynb`); önbellek artık Google Drive'a yazılıyor.
+**Not completed.** The plan was to compare the current system, HippoRAG, a HippoRAG 2-like variant and form + tree + LLM re-ranking by nDCG@10 on the same 192 projects, and to diagnose whether HippoRAG's errors come from retrieving wrong projects or missing the right ones. LLM re-ranking finished for 192/192 queries in T1 and T2 and 34/192 in T3; then the Colab runtime disconnected and the cache was deleted before the results were printed, and the budget did not allow a rerun. The code is ready and tested on mock data (`04_proje_eslestirme_terim_kaybi.ipynb`); it now writes its cache to Google Drive.
 
-## 7. Tartışma
+## 7. Discussion
 
-**Neden instruction yetmiyor?** Instruction, vektörün neyi vurgulayacağını yönlendirir, ama sonuç yine tek bir sayıdır. Teknik terimlerin baskın olduğu metinlerde bu yönlendirme zayıf kalıyor olabilir. Alan bilgisini açıkça metne yazmak veya ayrı puanlamak daha güçlü bir sinyal veriyor.
+**Why doesn't the instruction work?** An instruction steers what the vector emphasises, but the output is still a single number. With text dominated by technical terms this steering seems weak. Writing the domain explicitly, or scoring it separately, gives a much stronger signal.
 
-**Neden graf beklenenden zayıf?** Graf yöntemleri, kavramların metinler arasında aynı adla geçtiğini varsayar. Serbest metin çıkarımında bu varsayım bozuluyor. Ama 6.4'teki deneyler, sorunun yalnız ad dağınıklığı olmadığını gösteriyor. Sektör sabit bir listeden seçtirildiğinde ve yürüyüş ayarlandığında da, yürüyüş alan puanının üstüne bir şey eklemedi. Bunun olası nedeni şu: alan, bir metnin doğrudan çıkarılabilen tek bir özelliği. İki metnin bu özelliğini doğrudan karşılaştırmak, aynı bilgiyi çok adımlı bir yürüyüşle dolaylı yoldan toplamaktan hem daha basit hem daha keskin. Yürüyüşün eklediği şey, diğer düğümler üzerinden gelen dolaylı bağlar, ve bunlar (özellikle teknik düğümleri) tuzakları da bağlıyor.
+**Why is the graph weaker than expected?** Graph methods assume that concepts appear under the same name across texts, and free-text extraction breaks this. But 6.4 shows that inconsistent naming is not the whole story: with a fixed sector list and a tuned walk, the walk still added nothing on top of the domain score. A likely reason: the domain is a single property that can be extracted directly from each text. Comparing that property directly is simpler and sharper than collecting the same information indirectly through a multi-step walk. What the walk adds are indirect links through other nodes, and these (technique nodes in particular) also connect traps.
 
-**HippoRAG için ne söylenebilir?** Bu çalışma HippoRAG'in genel olarak yanlış olduğunu göstermez. HippoRAG soru-cevap için ve çok adımlı ilişkileri bulmak için tasarlandı. Buradaki uygulama ise iki metnin yürüyüş dağılımını karşılaştıran bir uyarlama. Söylenebilecek olan şu: **alan, metinden doğrudan ya da kısmen gizli hâlde çıkarılabildiğinde, HippoRAG tarzı Personalized PageRank yürüyüşü, çıkarılan alanı ayrı bir puan veya kapı olarak kullanmaya ek bir iyileşme sağlamadı.** Parametreler çapraz doğrulamayla ayarlandığında ve sektör adları sabit bir listeye bağlandığında da bu sonuç değişmedi. Graf yöntemleri, alanın yalnız dış bilgiden (örneğin bir kurum adından ve o kurumun sektöründen) anlaşılabildiği durumlarda hâlâ işe yarayabilir. Bu durum burada sınanmadı.
+**What can be said about HippoRAG?** This study does not show that HippoRAG is wrong in general. HippoRAG was built for question answering and multi-hop relations; the version here is an adaptation that compares the walk distributions of two texts. What can be said is this: **when the domain can be extracted from the text, openly or partly hidden, a HippoRAG-style Personalized PageRank walk added no improvement over using the extracted domain as a separate score or gate.** This held with tuned parameters and with sector names tied to a fixed list. Graph methods may still help when the domain can only be inferred from outside knowledge (e.g. a company name and that company's sector); that case was not tested.
 
-**Proje dokümanlarında teknoloji neden kayboluyor?** 6.7'deki ölçüm, kaybın özetleyicide değil, RAG'in hangi parçaları getirdiğinde olduğunu gösteriyor. Genel bir sorgu, projenin amacını anlatan parçaları getiriyor; teknolojinin yazdığı bölüm geride kalıyor. Bu yüzden özet modelini büyütmek ya da özet istemini değiştirmek sorunu çözmez. Ya her alan için ayrı sorguyla parça getirilmeli (bu varyant sınanmadı) ya da form çıkarımında olduğu gibi dokümanın tamamı okunmalı. Teknolojiyi embedding'e bırakmak da zayıf, çünkü E5 teknoloji adlarını birbirinden az ayırıyor ve uzun dokümanın yalnız başını görüyor. Teknoloji bir alan olarak ayrıca çıkarılıp ağaç üzerinden karşılaştırılmalı.
+**Why does technology get lost in project documents?** Section 6.7 shows the loss happens when RAG chooses which chunks to retrieve, not in the summariser. A generic query retrieves chunks that describe the project's purpose and leaves the architecture section behind. A bigger summarisation model or a better summary prompt will therefore not fix it. Either retrieve chunks with a separate query per field (not tested here), or read the whole document, as the form does. Leaving technology to the embedding is also weak, since E5 barely separates technology names and sees only the start of a long document. Technology should be extracted as a separate field and compared through a tree.
 
-**Pratik öneri**
+**Practical guide**
 
-| İhtiyaç | Seçim |
+| Need | Choice |
 |---|---|
-| En az değişiklikle iyileştirme | Alanı metne yazıp embedding'i yeniden almak |
-| En iyi denge | Sektörü sabit listeden seçtirip alan puanı eklemek |
-| Yanlış alan kabul edilemez | Alan kapısı |
-| Sonucun açıklanabilmesi | Sabit listeden seçilmiş sektör: "ikisi de aynı sektörde" |
-| Graf kurmak gerekiyorsa | Yalnız sektör düğümleri, sabit listeden; teknik düğümlerini dışarıda bırakmak |
-| Uzun proje dokümanında teknolojiyi korumak | Dokümanın tamamından kanıtlı form çıkarıp teknolojiyi ağaca bağlamak; RAG özetine güvenmemek |
+| Improvement with minimal change | Write the domain into the text and re-embed |
+| Best balance | Pick the sector from a fixed list and add a domain score |
+| Wrong domain is unacceptable | Domain gate |
+| Explainable results | Fixed-list sector: "both are in the same sector" |
+| A graph is required anyway | Sector nodes only, from a fixed list; leave technique nodes out |
+| Keep technology in long project documents | Extract an evidence-backed form from the full document and link technologies to a tree; don't rely on the RAG summary |
 
-**Maliyet.** 815 metinden bilgi çıkarma 0,094 $ tuttu, yani metin başına yaklaşık 0,0001 $. Yeni bir metin tek LLM çağrısı ister, eşleme sırasında LLM çalışmaz.
+**Cost.** Extracting fields from 815 texts cost $0.094, about $0.0001 per text. A new text needs one LLM call; no LLM runs at matching time.
 
-## 8. Sınırlar
+## 8. Limitations
 
-- **Etiketler otomatik ve gürültülü.** Alan puanından sonra kalan tuzaklardan incelenen 6 örneğin 3'ünde dil modeli iki metne aynı ya da çok yakın alanı yazmıştı. Gerçek hata oranı raporlanandan düşük olabilir.
-- **Tek metin türü.** Metinler İngilizce, yapay zekâ ağırlıklı makale özetleridir. Başka dil ve türlerde doğrulanmalıdır.
-- **Alan-işlev eşlemesi elle yapıldı.** Farklı bir eşleme sonuçları değiştirebilir.
-- **Sonradan eklenen analizler.** † işaretli satırlar ilk sonuçlardan sonra denendi. Birleşik sektör düğümünün ağırlığı ayarlanmadı, 1 olarak sabitlendi. 6.4'teki güçlü maske koşulu, zayıf maskenin alanı yeterince gizlemediği görüldükten sonra eklendi.
-- **Maske kaba bir araç.** Güçlü maske alana dair olmayan bazı kelimeleri de siliyor. Bu yüzden o koşulda tabandaki gerçek eş oranı %29,9'dan %8,9'a düşüyor. Alanı yalnız dolaylı anlaşılan metinler için yaklaşık bir test; gerçek kurum adı ve müşteri bağlamıyla yapılmış bir test değil.
-- **Graf uyarlaması.** Yürüyüş, HippoRAG'in resmî uygulaması değil, iki metnin PPR dağılımını karşılaştıran bir uyarlamadır.
-- **Dış bilgi yok.** Alanı yalnız bir kurum adından anlaşılan metinler bu sette sınanmadı.
-- **6.7 sentetik ve yarım.** Proje dokümanları bir LLM'e yazdırıldı; gerçek dokümanlardan daha düzenli olabilirler. Doküman üretiminde iki Gemini modeli kullanıldı (12 doküman Flash, kalanı Flash-Lite). Eşleştirme karşılaştırması ve HippoRAG hata teşhisi önbellek kaybı ve bütçe yüzünden tamamlanamadı. Sentetik set depoda yok.
-- **Tek model, tek koşu.** Bir embedding modeli ve bir dil modeli kullanıldı. Çok sayıda yöntem karşılaştırıldığı için küçük farklar temkinli okunmalıdır.
+- **Labels are automatic and noisy.** In 3 of 6 inspected remaining traps the LLM had given both texts the same or a very close domain. The real error rate may be lower than reported.
+- **One text type.** Papers are English, AI-focused abstracts. Other languages and genres need their own validation.
+- **Domain-function mapping was done by hand.** A different mapping could change the results.
+- **Post-hoc analyses.** Rows marked † were added after the first results. The merged sector node's weight was not tuned (fixed at 1). The strong mask in 6.4 was added after the weak mask proved insufficient.
+- **Masking is a blunt tool.** The strong mask also removes some words unrelated to the domain, so the baseline true-match rate drops from 29.9% to 8.9%. It approximates texts whose domain is only implied; it is not a test with real company names and client context.
+- **Graph adaptation.** The walk is not the official HippoRAG implementation but an adaptation comparing the PPR distributions of two texts.
+- **No outside knowledge.** Texts whose domain can only be inferred from a company name were not tested.
+- **Section 6.7 is synthetic and incomplete.** The project documents were written by an LLM and may be more regular than real ones. Two Gemini models generated them (12 documents with Flash, the rest with Flash-Lite). The matching comparison and the HippoRAG error diagnosis could not be completed because of the cache loss and budget. The synthetic set is not in the repository.
+- **One model, one run.** One embedding model and one LLM were used. Many methods were compared, so small differences should be read with care.
 
-## 9. Sonuç
+## 9. Conclusion and next steps
 
-Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi. Yürüyüş ayarlandığında, sektör sabit bir listeden seçtirildiğinde ve alan ipuçları metinden silindiğinde de graf yürüyüşü, alanı doğrudan puanlamanın önüne geçmedi. Bu kurulumda alan bilgisi için grafa gerek yok; asıl kazanç, alanı tutarlı biçimde çıkarıp doğrudan karşılaştırmaktan geliyor. Uzun proje dokümanlarında da aynı ilke geçerli: teknoloji bilgisi RAG'in getirdiği parçalarda büyük ölçüde kayboluyor (%100'den %12,5'e), dokümanın tamamından çıkarılan kanıtlı form ise gerçek teknoloji ailesini dokümanların %97'sinde yakalıyor (bir kısmında başka ailelerle birlikte).
+Single-vector embeddings regularly confuse texts that do the same thing in different domains. An instruction did not fix this, but explicitly extracted domain information reduced it clearly: by about a third when written into the text, and by half when used as a filter. The graph could use the same information efficiently only once node names were standardised, and even with a tuned walk, a fixed sector list and hidden domain cues, the walk did not overtake scoring the domain directly. In this setup the domain does not need a graph; the gain comes from extracting it consistently and comparing it directly. The same principle holds for long project documents: technology information is mostly lost in the chunks RAG retrieves (from 100% to 12.5%), while an evidence-backed form extracted from the full document captures the true technology family in about 97% of documents (sometimes alongside other families).
 
-**Gelecek çalışmalar:** 6.7'deki eşleştirme karşılaştırmasını ve HippoRAG hata teşhisini tamamlamak, alan bazlı RAG sorgusunu (her alan için ayrı sorgu) sınamak, sonuçları gerçek proje dokümanları ve mentor etiketleriyle doğrulamak, sabit listeyi bir sektör ağacına genişletmek, insan etiketli bir tuzak seti kurmak, alanın yalnız kurum adından anlaşıldığı bir set kurup graf yöntemlerini orada sınamak, başka dil ve embedding modelleriyle tekrarlamak.
+**Next steps:** complete the matching comparison and HippoRAG error diagnosis of 6.7; test per-field RAG queries; validate on real project documents with mentor labels; extend the fixed list into a sector tree; build a human-labelled trap set; build a set where the domain is only inferable from a company name and test graph methods there; repeat with other languages and embedding models.
 
-## 10. Yeniden üretme
+## 10. Reproducing the results
 
 ```
-02_ayni_islev_farkli_alan.ipynb      Ana deney
-02_ayni_islev_farkli_alan.csv        Ana deneyin sonuçları
-03_graf_yuruyusu_testleri.ipynb      Ana deney + 6.4'teki graf deneyleri
-03_graf_yuruyusu_testleri.csv        6.4'ün sonuçları
-04_proje_eslestirme_terim_kaybi.ipynb  6.7: Türkçe proje dokümanlarında terim kaybı ve form
-04_proje_eslestirme_terim_kaybi.csv    6.7'nin ölçülen sonuçları
-01_oyun_benzerligi_sdr.ipynb         Ön deney (bkz. Ek)
-01_oyun_benzerligi.csv               Ön deneyin sonuçları
-RAPOR.md                             Kısa rapor
-requirements.txt                     Python paketleri
+02_ayni_islev_farkli_alan.ipynb         Main experiment (Q1-Q3)
+02_ayni_islev_farkli_alan.csv           Main experiment results
+03_graf_yuruyusu_testleri.ipynb         Main experiment + graph follow-ups (6.4)
+03_graf_yuruyusu_testleri.csv           Results of 6.4
+04_proje_eslestirme_terim_kaybi.ipynb   Q4: term loss and evidence form in Turkish project documents
+04_proje_eslestirme_terim_kaybi.csv     Measured results of 6.7
+01_oyun_benzerligi_sdr.ipynb            Pilot study (see Appendix)
+01_oyun_benzerligi.csv                  Pilot study results
+figures/                                README figures and the script that draws them
+RAPOR.md                                Short report (Turkish)
+requirements.txt                        Python packages
 ```
 
-1. Notebook'u Google Colab'de aç, çalışma zamanını **T4 GPU** yap.
-2. Colab'in Gizli Anahtarlar bölümüne `OPENROUTER_API_KEY` ekle ve notebook erişimini aç. 04 notebook'u ayrıca `GEMINI_API_KEY` ister ve önbelleği Google Drive'a yazar. Anahtarı koda yazma.
-3. Hücreleri sırayla çalıştır. Veri otomatik iner, LLM harcaması `LIMIT_USD` ile sınırlanır. `03_graf_yuruyusu_testleri.ipynb` T4'te yaklaşık 30 dakika sürer ve yaklaşık 1 $ tutar.
+1. Open a notebook in Google Colab and select a **T4 GPU** runtime.
+2. Add `OPENROUTER_API_KEY` under Colab Secrets and enable notebook access. Notebook 04 also needs `GEMINI_API_KEY` and stores its cache on Google Drive. Never put keys in the code.
+3. Run the cells in order. Data downloads automatically; LLM spending is capped by `LIMIT_USD`. `03_graf_yuruyusu_testleri.ipynb` takes about 30 minutes on a T4 and costs about $1. Notebook 04 costs about $0.6.
 
-| Ayar | Değer |
+| Setting | Value |
 |---|---|
-| Embedding | `intfloat/multilingual-e5-large-instruct` (en fazla 512 token) |
-| Dil modeli | `openai/gpt-oss-20b`, Groq, OpenRouter üzerinden |
-| Rastgelelik tohumu | 42 |
-| Denenen $w$ değerleri | 0, 0,1, 0,25, 0,5, 0,75, 1, 1,5, 2, 3 |
-| Seçilen değerler | alan 0,5, alan kapısı 1,5, BM25 0,25, triple 0,1, yürüyüş 0,1 |
+| Embedding | `intfloat/multilingual-e5-large-instruct` (max 512 tokens) |
+| LLM | `openai/gpt-oss-20b` on Groq via OpenRouter |
+| Random seed | 42 |
+| $w$ values tried | 0, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3 |
+| Selected values | domain 0.5, domain gate 1.5, BM25 0.25, triple 0.1, walk 0.1 |
 
-`02_ayni_islev_farkli_alan.csv` ve 6.1-6.3'teki sayılar notebook'un ilk sürümünden alındı. 03 notebook'u 31 Aralık 2026'da Colab'de T4 ile gerçek veriyle baştan sona çalıştırıldı; 6.4'teki sayılar bu koşudandır ve ana deneyin sonuçlarını onda bir puan düzeyinde farkla yeniden üretti. Dil modeli çıktısı değişebildiği için küçük farklar beklenir. Veri bu depoda yer almaz.
+`02_ayni_islev_farkli_alan.csv` and the numbers in 6.1-6.3 come from the first version of the notebook. Notebook 03 was run end to end on Colab with a T4 on 31 December 2026; the numbers in 6.4 come from that run and reproduced the main experiment within a tenth of a point. LLM output can vary, so small differences are expected. The data is not stored in this repository.
 
-## 11. Kaynaklar
+## 11. References
 
 1. Ostendorff, M., Blume, T., Ruas, T., Gipp, B., Rehm, G. (2022). [Specialized Document Embeddings for Aspect-based Similarity of Research Papers](https://arxiv.org/abs/2203.14541). JCDL.
 2. Mysore, S., O'Gorman, T., McCallum, A., Zamani, H. (2021). [CSFCube: A Test Collection of Computer Science Research Articles for Faceted Query by Example](https://arxiv.org/abs/2103.12906). NeurIPS Datasets and Benchmarks.
-3. Deshpande, A. vd. (2023). [C-STS: Conditional Semantic Textual Similarity](https://arxiv.org/abs/2305.15093). EMNLP.
+3. Deshpande, A. et al. (2023). [C-STS: Conditional Semantic Textual Similarity](https://arxiv.org/abs/2305.15093). EMNLP.
 4. Ethayarajh, K. (2019). [How Contextual are Contextualized Word Representations?](https://arxiv.org/abs/1909.00512)
-5. [multilingual-e5-large-instruct](https://huggingface.co/intfloat/multilingual-e5-large-instruct), model sayfası.
-6. Edge, D. vd. (2024). [From Local to Global: A Graph RAG Approach to Query-Focused Summarization](https://arxiv.org/abs/2404.16130).
-7. Jiménez Gutiérrez, B. vd. (2024). [HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models](https://arxiv.org/abs/2405.14831). NeurIPS.
-8. Jiménez Gutiérrez, B. vd. (2025). [From RAG to Memory: Non-Parametric Continual Learning for Large Language Models](https://arxiv.org/abs/2502.14802). ICML.
+5. [multilingual-e5-large-instruct](https://huggingface.co/intfloat/multilingual-e5-large-instruct), model card.
+6. Edge, D. et al. (2024). [From Local to Global: A Graph RAG Approach to Query-Focused Summarization](https://arxiv.org/abs/2404.16130).
+7. Jiménez Gutiérrez, B. et al. (2024). [HippoRAG: Neurobiologically Inspired Long-Term Memory for Large Language Models](https://arxiv.org/abs/2405.14831). NeurIPS.
+8. Jiménez Gutiérrez, B. et al. (2025). [From RAG to Memory: Non-Parametric Continual Learning for Large Language Models](https://arxiv.org/abs/2502.14802). ICML.
 9. Ramage, D., Rafferty, A. N., Manning, C. D. (2009). [Random Walks for Text Semantic Similarity](https://aclanthology.org/W09-3204.pdf). ACL-IJCNLP Workshop on Graph-based Methods for NLP.
-10. [Papers with Code arşivi](https://huggingface.co/datasets/pwc-archive/papers-with-abstracts), CC BY-SA 4.0.
-11. Ginzburg, D. vd. (2021). [Self-Supervised Document Similarity Ranking via Contextualized Language Models and Hierarchical Inference](https://arxiv.org/abs/2106.01186). Findings of ACL.
+10. [Papers with Code archive](https://huggingface.co/datasets/pwc-archive/papers-with-abstracts), CC BY-SA 4.0.
+11. Ginzburg, D. et al. (2021). [Self-Supervised Document Similarity Ranking via Contextualized Language Models and Hierarchical Inference](https://arxiv.org/abs/2106.01186). Findings of ACL.
 
-## Ek: ön deney, video oyunu benzerliği
+## Appendix: pilot study on video games
 
-Ana deneyden önce aynı yöntemler Microsoft SDR video oyunu setinde [11] denendi: 90 sorgu, uzman etiketli 800 benzer, 2.000 aday. Bütün metinler aynı alandan (oyun) olduğu için bu deney alan karışmasını **ölçmez**.
+Before the main experiment, the same methods were tried on the Microsoft SDR video game set [11]: 90 queries, 800 expert-labelled similar games, 2,000 candidates. All texts come from one domain (games), so this study **does not** measure domain confusion.
 
-*Zor Recall@10*, adında sorguyla ortak kelime olmayan doğruların ilk 10'da bulunma oranıdır (800 etiketin 616'sı).
+*Hard Recall@10* is the share of correct answers whose name shares no word with the query that still appear in the top 10 (616 of the 800 labels).
 
-| Yöntem | nDCG@10 | Zor Recall@10 |
+| Method | nDCG@10 | Hard Recall@10 |
 |---|---|---|
-| BM25 | 0,413 | 0,232 |
-| E5, instruction yok | 0,418 | 0,227 |
-| E5, genel instruction, tek taraf | 0,444 | 0,247 |
-| E5, genel instruction, iki taraf | 0,487 | 0,283 |
-| **E5, işe özel instruction, iki taraf (taban)** | **0,534** | **0,333** |
-| Taban + BM25 | 0,541 | 0,363 |
-| Taban + triple ortaklığı | 0,543 | 0,362 |
-| Taban + yürüyüş | 0,534 | 0,359 |
-| Yalnız triple ortaklığı | 0,334 | 0,153 |
-| Yalnız yürüyüş | 0,311 | 0,146 |
+| BM25 | 0.413 | 0.232 |
+| E5, no instruction | 0.418 | 0.227 |
+| E5, generic instruction, query side | 0.444 | 0.247 |
+| E5, generic instruction, both sides | 0.487 | 0.283 |
+| **E5, task-specific instruction, both sides (baseline)** | **0.534** | **0.333** |
+| Baseline + BM25 | 0.541 | 0.363 |
+| Baseline + triple overlap | 0.543 | 0.362 |
+| Baseline + walk | 0.534 | 0.359 |
+| Triple overlap only | 0.334 | 0.153 |
+| Walk only | 0.311 | 0.146 |
 
-- **En büyük kazanç instruction kullanımından geldi.** İki tarafa eklemek +0,042 [+0,023, +0,062], işe göre yazmak +0,048 [+0,028, +0,067] nDCG getirdi. Aynı etki ana deneyde çok daha küçüktü.
-- **Etiketler eksik.** Tabanın ilk 10 sonucunun %60'ı, yalnız triple ve yalnız yürüyüşünkilerin %76 ve %78'i etiketsizdi. Etiketsiz sonuçlar yanlış sayıldığı için graf yöntemlerinin puanı olduğundan düşük olabilir.
+- **The biggest gain came from the instruction.** Using it on both sides added +0.042 [+0.023, +0.062] nDCG and making it task-specific +0.048 [+0.028, +0.067]. The same effect was much smaller in the main experiment.
+- **Labels are incomplete.** 60% of the baseline's top-10 results were unlabelled, as were 76% and 78% of those from triple overlap only and walk only. Unlabelled results count as wrong, so graph methods may be underrated.
