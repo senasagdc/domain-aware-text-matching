@@ -1,0 +1,36 @@
+olcum,grup,alan,deger
+terim_korunma,acik (128),ham,1.0
+terim_korunma,acik (128),getirilen 3 parca,0.125
+terim_korunma,acik (128),ozet,0.102
+terim_korunma,acik (128),Teknik Mimari parcasi getirildi,0.266
+terim_korunma,acik (128),veritabani adi ozette,0.07
+terim_korunma,dolayli (64),ham,0.25
+terim_korunma,dolayli (64),getirilen 3 parca,0.0
+terim_korunma,dolayli (64),ozet,0.0
+aile_parca,dotnet,getirilen 3 parca,0.156
+aile_parca,java,getirilen 3 parca,0.094
+aile_parca,node,getirilen 3 parca,0.125
+aile_parca,python,getirilen 3 parca,0.125
+aile_ozet,dotnet,ozet,0.125
+aile_ozet,java,ozet,0.062
+aile_ozet,node,ozet,0.094
+aile_ozet,python,ozet,0.125
+form,acik (128),aile dogrulugu,0.977
+form,dolayli (64),aile dogrulugu,0.969
+form,acik (128),tek aile verme,0.195
+form,dolayli (64),tek aile verme,0.469
+form,tum,sektor dogrulugu,0.88
+form,tum,agaca baglanamayan teknoloji,0.069
+kanit_birebir,tum,islev,0.896
+kanit_birebir,tum,sektor,0.922
+kanit_birebir,tum,teknoloji,0.726
+e5_benzerlik,C# ~ .NET,kosinus,0.971
+e5_benzerlik,C# ~ ASP.NET Core,kosinus,0.928
+e5_benzerlik,C# ~ Java,kosinus,0.926
+e5_benzerlik,ASP.NET Core ~ Spring Boot,kosinus,0.897
+e5_benzerlik,Entity Framework ~ Hibernate,kosinus,0.917
+e5_benzerlik,C# ~ PostgreSQL,kosinus,0.889
+hipporag_graf,tum,dugum,2926
+hipporag_graf,tum,triple kenari,6745
+hipporag_graf,tum,es anlam kenari,759
+hipporag_graf,tum,tek belgede gecen dugum orani,0.766
