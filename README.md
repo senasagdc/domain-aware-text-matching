@@ -4,7 +4,7 @@
 
 ## Özet
 
-Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi. Ek deneylerde yürüyüşün parametreleri çapraz doğrulamayla ayarlandı, sektör sabit bir listeden seçtirildi ve alan ipuçları metinden silinerek alanın yalnız dolaylı anlaşılabildiği koşullar kuruldu. Hiçbir koşulda yürüyüş, çıkarılan alanı doğrudan puanlamaya göre tuzakta anlamlı bir iyileşme sağlamadı: açık metinde çapraz doğrulama yürüyüş ağırlığını her parçada 0 seçti, alan ipuçları güçlü biçimde silindiğinde ise yürüyüş tuzağı 1,3-1,9 puan artırdı. Sektörü sabit bir listeden seçtirmek ise alan puanını iyileştirdi (%7,7, gerçek eşte kayıp yok).
+Metinden metne eşleme sistemleri çoğunlukla her metni tek bir vektörle temsil eder. Bu temsil, metnin **alanını** (hangi sektör) ve **işlevini** (ne yaptığı) tek bir benzerlik puanında birleştirir. Bu yüzden işlevi aynı, alanı farklı metinler yanlışlıkla eşleşebilir. Bu hatayı ölçmek için Papers with Code arşivinden 815 makalelik, 11 alan ve 15 işlev içeren bir test seti kuruldu. `multilingual-e5-large-instruct` modeliyle ilk 10 sonucun **%14,1**'i bu tür bir *tuzak* çıktı. Modele alanı dikkate almasını söyleyen bir instruction vermek sorunu çözmedi (%13,9). Alan bilgisini bir dil modeliyle çıkarıp metne yazmak tuzağı **%9,0**'a, alanı uymayan adayları elemek **%7,0**'a indirdi. HippoRAG tarzı graf yürüyüşü ham hâliyle zayıf kaldı (%12,5). Bunun başlıca nedeni, aynı alanın farklı adlarla yazılması yüzünden düğümlerin birleşmemesiydi. Sektör adları birleştirildiğinde graf bilgisi tuzağı **%9,7**'ye indirdi ve gerçek eşlerde kayıp görülmedi. Ek deneylerde yürüyüşün parametreleri çapraz doğrulamayla ayarlandı, sektör sabit bir listeden seçtirildi ve alan ipuçları metinden silinerek alanın yalnız dolaylı anlaşılabildiği koşullar kuruldu. Hiçbir koşulda yürüyüş, çıkarılan alanı doğrudan puanlamaya göre tuzakta anlamlı bir iyileşme sağlamadı: açık metinde çapraz doğrulama yürüyüş ağırlığını her parçada 0 seçti, alan ipuçları güçlü biçimde silindiğinde ise yürüyüş tuzağı 1,3-1,9 puan artırdı. Sektörü sabit bir listeden seçtirmek ise alan puanını iyileştirdi (%7,7, gerçek eşte kayıp yok). Son olarak 192 Türkçe sentetik proje dokümanında, parçala-getir-özetle hattının teknoloji bilgisini nerede kaybettiği ölçüldü: teknoloji adı getirilen parçaların yalnız %12,5'inde, özetlerin %10,2'sinde kaldı. Kayıp özetleyiciden değil, genel sorgunun teknoloji bölümünü getirmemesinden geliyor. Dokümanın tamamından çıkarılan kanıtlı form, gerçek teknoloji ailesini adı hiç geçmeyen projeler dahil dokümanların %97'sinde yakaladı. Aynı 192 projede yöntemlerin eşleştirme başarısını karşılaştırmak ve HippoRAG'in hata türünü teşhis etmek, önbellek kaybı ve bütçe yüzünden tamamlanamadı.
 
 **Anahtar kelimeler:** metin benzerliği, yöne dayalı benzerlik, embedding, bilgi grafı, Personalized PageRank, LLM ile bilgi çıkarma
 
@@ -40,6 +40,7 @@ Bu çalışma üç soruyu yanıtlar:
 - **S1.** Embedding tabanlı arama, aynı işlevli ama farklı alanlı metinleri ne sıklıkta öne çıkarır?
 - **S2.** Alan bilgisini ayrıca kullanmak bu hatayı, gerçek eşleri kaybetmeden azaltır mı?
 - **S3.** Aynı bilgiyi graf olarak kullanmak ek fayda sağlar mı?
+- **S4.** Uzun proje dokümanlarında teknoloji bilgisi parçala-getir-özetle hattının hangi adımında kayboluyor?
 
 **Katkılar:** (1) alan karışmasını doğrudan ölçen, tuzak çiftleri tanımlı bir test kurgusu, (2) LLM'siz, LLM destekli ve graf tabanlı yöntemlerin aynı düzende karşılaştırması, (3) grafın neden zayıf kaldığının teşhisi ve basit bir düzeltme.
 
@@ -320,6 +321,40 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 - **Etiket kontrolü.** Alanına ait bir anahtar kelimeyi metinde taşıyan %99'luk alt kümede sonuçlar neredeyse aynı kaldı.
 - **İlk sıra.** Alan puanıyla, ilk sonucu tuzak olan sorgular %8,8'den %5,6'ya indi. Bunun bedeli var: 18 sorguda tuzağın yerine gerçek eş geldi, 52 sorguda ilk sıradaki gerçek eş yerini başka bir metne bıraktı.
 
+### 6.7 S4: Proje dokümanlarında teknoloji terimi nerede kayboluyor?
+
+Bu bölüm, çalışmanın çıkış noktası olan proje eşleştirme sistemine bakar. Sistem uzun proje dokümanlarını parçalar, RAG ile birkaç parça getirir, bunları LLM ile özetler ve özetleri embedding'le karşılaştırır. Pratikte ".NET", "C#" gibi teknoloji bilgisinin eşleştirmede kaybolduğu görülüyordu. Soru, bunun hangi adımda olduğu ve dokümandan kanıtlı bir form çıkarmanın bunu önleyip önlemediğidir.
+
+**Kurulum.** 192 Türkçe sentetik proje dokümanı üretildi: 8 sektör × 8 işlev × 4 arka uç ailesi (.NET, Java, Python, Node.js), her (sektör, işlev) hücresinde 2 aile × 3 proje. Dokümanlar ortalama 1.109 kelime (yaklaşık 2.400 token). Teknoloji yalnız "Teknik Mimari" bölümünde geçiyor. Dokümanların 64'ünde dil ve çatı adı hiç yazılmadı, teknoloji yalnız ipuçlarından anlaşılıyor (dolaylı). Sızıntı kontrolü: dolaylı dokümanlarda yasak kelime 0/64, açık dokümanlarda teknoloji Teknik Mimari'de 128/128. Dokümanları Gemini üretti; incelenen sistemin bütün LLM adımları `gpt-oss-20b` ile yapıldı.
+
+**Mevcut sistemin taklidi.** Doküman yaklaşık 170 kelimelik parçalara bölündü (proje başına 8,2 parça). Genel bir "projeyi anlat" sorgusuyla en yakın 3 parça E5 ile getirildi ve `gpt-oss-20b` 100-150 kelimelik bir özet yazdı. Teknoloji teriminin (aile adı, dil ya da çatı) her adımda metinde kalma oranı:
+
+| | Ham doküman | Getirilen 3 parça | Özet |
+|---|---|---|---|
+| Teknoloji adı açık (128) | %100 | **%12,5** | **%10,2** |
+| Teknoloji dolaylı (64) | %25 | %0 | %0 |
+
+- **Kayıp getirme adımında.** Teknik Mimari parçası genel sorguyla açık dokümanların yalnız %26,6'sında getirildi. Teknoloji o bölümde yazdığı için özetleyici onu çoğunlukla hiç görmedi. Özetleme bunun üstüne küçük bir kayıp ekledi (%12,5 → %10,2). Veritabanı adı özetlerin %7'sinde kaldı.
+- **Aileler arasında büyük fark yok.** Özette .NET %12,5, Python %12,5, Node.js %9,4, Java %6,2. Örneklem küçük (aile başına 32 açık doküman).
+- **Dolaylı dokümanlarda** ham metindeki %25, Node.js projelerinin ipuçlarında geçen "TypeScript" kelimesinden geliyor (16/64); diğer ailelerin dil ve çatı adları bu dokümanlarda hiç yok. Parçalarda ve özette bu oran sıfıra düştü.
+- **Embedding de yardımcı olmuyor.** E5 dokümanın yalnız ilk 512 token'ını görüyor; Teknik Mimari bölümü bu sınırın dışında kalıyor. Tokenizer `.NET`'i `▁ . NET`, `C#`'ı `▁C #`, `Node.js`'i `▁No de . js` olarak bölüyor. Terimlerin E5 benzerlikleri sıkışık: C# ~ .NET 0,971, C# ~ Java 0,926, C# ~ PostgreSQL 0,889. Teknolojiler embedding uzayında birbirinden zor ayrılıyor.
+
+**Kanıtlı form.** `gpt-oss-20b` dokümanın tamamını okuyup işlev, sektör (sabit 8'lik listeden) ve teknolojileri, her biri için metinden bir kanıt cümlesiyle doldurdu. Teknolojiler bir teknoloji ağacına (aile > dil > çatı) bağlandı.
+
+| Ölçüm | Değer |
+|---|---|
+| Gerçek aile, verilen aileler arasında: açık dokümanlar | %97,7 |
+| Gerçek aile, verilen aileler arasında: dolaylı dokümanlar | %96,9 |
+| Sektör doğru | %88,0 |
+| Ağaca bağlanamayan teknoloji değeri | %6,9 |
+| Kanıt cümlesi metinde birebir geçiyor: işlev / sektör / teknoloji | %89,6 / %92,2 / %72,6 |
+
+Form, RAG özetinin %10'da kaldığı teknoloji bilgisini neredeyse her dokümanda yakaladı; adı hiç geçmeyen projelerde bile aileyi ipuçlarından (ör. ORM ya da paket yöneticisi adı) doğru çıkardı. Kanıt cümleleri ise her zaman birebir değil: model teknoloji kanıtlarının dörtte birini kendi kelimeleriyle yazdı. Kanıtın metinde geçip geçmediği kodla denetlenmelidir. Bu doğruluk ölçüsü gevşektir: gerçek aile, modelin verdiği aileler arasındaysa doğru sayıldı. Model yalnız bir aile verme oranı açık dokümanlarda %19,5, dolaylı dokümanlarda %46,9; kalan dokümanlarda gerçek aileyle birlikte başka aileler de yazdı. Eşleştirmede bu fazladan aileler yanlış eşlere yol açabilir.
+
+**HippoRAG grafı.** OpenIE ile 2.926 düğüm, 6.745 triple kenarı ve 759 eş anlam kenarı çıktı. Düğümlerin %76,6'sı tek bir belgede geçiyor. Bu, iki projeyi graf üzerinden bağlayacak ortak düğümlerin az olduğu anlamına geliyor ve 6.3-6.4'teki zayıflığın bir nedeni olabilir. Bu bir yapı gözlemidir; HippoRAG'in bu sette eşleştirme başarısı ölçülmedi (aşağıya bakın).
+
+**Ölçülemeyenler.** Plan, aynı 192 projede mevcut sistemi, HippoRAG'i, HippoRAG 2 benzeri bir sürümü ve form + ağaç + LLM sıralamayı nDCG@10 ile karşılaştırmak ve HippoRAG'in hatasının yanlış proje getirmek mi yoksa doğruyu kaçırmak mı olduğunu ilk 10'un içeriğine bakarak teşhis etmekti. LLM sıralama T1 ve T2'de 192/192, T3'te 34/192 sorgu için tamamlandı; ardından Colab çalışma zamanı koptu ve önbellek, sonuçlar yazdırılmadan silindi. Bütçe yeniden koşuya yetmedi. Bu karşılaştırma için kod hazır ve sahte veriyle sınandı (`04_proje_eslestirme_terim_kaybi.ipynb`); önbellek artık Google Drive'a yazılıyor.
+
 ## 7. Tartışma
 
 **Neden instruction yetmiyor?** Instruction, vektörün neyi vurgulayacağını yönlendirir, ama sonuç yine tek bir sayıdır. Teknik terimlerin baskın olduğu metinlerde bu yönlendirme zayıf kalıyor olabilir. Alan bilgisini açıkça metne yazmak veya ayrı puanlamak daha güçlü bir sinyal veriyor.
@@ -327,6 +362,8 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 **Neden graf beklenenden zayıf?** Graf yöntemleri, kavramların metinler arasında aynı adla geçtiğini varsayar. Serbest metin çıkarımında bu varsayım bozuluyor. Ama 6.4'teki deneyler, sorunun yalnız ad dağınıklığı olmadığını gösteriyor. Sektör sabit bir listeden seçtirildiğinde ve yürüyüş ayarlandığında da, yürüyüş alan puanının üstüne bir şey eklemedi. Bunun olası nedeni şu: alan, bir metnin doğrudan çıkarılabilen tek bir özelliği. İki metnin bu özelliğini doğrudan karşılaştırmak, aynı bilgiyi çok adımlı bir yürüyüşle dolaylı yoldan toplamaktan hem daha basit hem daha keskin. Yürüyüşün eklediği şey, diğer düğümler üzerinden gelen dolaylı bağlar, ve bunlar (özellikle teknik düğümleri) tuzakları da bağlıyor.
 
 **HippoRAG için ne söylenebilir?** Bu çalışma HippoRAG'in genel olarak yanlış olduğunu göstermez. HippoRAG soru-cevap için ve çok adımlı ilişkileri bulmak için tasarlandı. Buradaki uygulama ise iki metnin yürüyüş dağılımını karşılaştıran bir uyarlama. Söylenebilecek olan şu: **alan, metinden doğrudan ya da kısmen gizli hâlde çıkarılabildiğinde, HippoRAG tarzı Personalized PageRank yürüyüşü, çıkarılan alanı ayrı bir puan veya kapı olarak kullanmaya ek bir iyileşme sağlamadı.** Parametreler çapraz doğrulamayla ayarlandığında ve sektör adları sabit bir listeye bağlandığında da bu sonuç değişmedi. Graf yöntemleri, alanın yalnız dış bilgiden (örneğin bir kurum adından ve o kurumun sektöründen) anlaşılabildiği durumlarda hâlâ işe yarayabilir. Bu durum burada sınanmadı.
+
+**Proje dokümanlarında teknoloji neden kayboluyor?** 6.7'deki ölçüm, kaybın özetleyicide değil, RAG'in hangi parçaları getirdiğinde olduğunu gösteriyor. Genel bir sorgu, projenin amacını anlatan parçaları getiriyor; teknolojinin yazdığı bölüm geride kalıyor. Bu yüzden özet modelini büyütmek ya da özet istemini değiştirmek sorunu çözmez. Ya her alan için ayrı sorguyla parça getirilmeli (bu varyant sınanmadı) ya da form çıkarımında olduğu gibi dokümanın tamamı okunmalı. Teknolojiyi embedding'e bırakmak da zayıf, çünkü E5 teknoloji adlarını birbirinden az ayırıyor ve uzun dokümanın yalnız başını görüyor. Teknoloji bir alan olarak ayrıca çıkarılıp ağaç üzerinden karşılaştırılmalı.
 
 **Pratik öneri**
 
@@ -337,6 +374,7 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 | Yanlış alan kabul edilemez | Alan kapısı |
 | Sonucun açıklanabilmesi | Sabit listeden seçilmiş sektör: "ikisi de aynı sektörde" |
 | Graf kurmak gerekiyorsa | Yalnız sektör düğümleri, sabit listeden; teknik düğümlerini dışarıda bırakmak |
+| Uzun proje dokümanında teknolojiyi korumak | Dokümanın tamamından kanıtlı form çıkarıp teknolojiyi ağaca bağlamak; RAG özetine güvenmemek |
 
 **Maliyet.** 815 metinden bilgi çıkarma 0,094 $ tuttu, yani metin başına yaklaşık 0,0001 $. Yeni bir metin tek LLM çağrısı ister, eşleme sırasında LLM çalışmaz.
 
@@ -349,13 +387,14 @@ Kendine özgü ve yoğun terimleri olan teknikler (özellikle federe öğrenme) 
 - **Maske kaba bir araç.** Güçlü maske alana dair olmayan bazı kelimeleri de siliyor. Bu yüzden o koşulda tabandaki gerçek eş oranı %29,9'dan %8,9'a düşüyor. Alanı yalnız dolaylı anlaşılan metinler için yaklaşık bir test; gerçek kurum adı ve müşteri bağlamıyla yapılmış bir test değil.
 - **Graf uyarlaması.** Yürüyüş, HippoRAG'in resmî uygulaması değil, iki metnin PPR dağılımını karşılaştıran bir uyarlamadır.
 - **Dış bilgi yok.** Alanı yalnız bir kurum adından anlaşılan metinler bu sette sınanmadı.
+- **6.7 sentetik ve yarım.** Proje dokümanları bir LLM'e yazdırıldı; gerçek dokümanlardan daha düzenli olabilirler. Doküman üretiminde iki Gemini modeli kullanıldı (12 doküman Flash, kalanı Flash-Lite). Eşleştirme karşılaştırması ve HippoRAG hata teşhisi önbellek kaybı ve bütçe yüzünden tamamlanamadı. Sentetik set depoda yok.
 - **Tek model, tek koşu.** Bir embedding modeli ve bir dil modeli kullanıldı. Çok sayıda yöntem karşılaştırıldığı için küçük farklar temkinli okunmalıdır.
 
 ## 9. Sonuç
 
-Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi. Yürüyüş ayarlandığında, sektör sabit bir listeden seçtirildiğinde ve alan ipuçları metinden silindiğinde de graf yürüyüşü, alanı doğrudan puanlamanın önüne geçmedi. Bu kurulumda alan bilgisi için grafa gerek yok; asıl kazanç, alanı tutarlı biçimde çıkarıp doğrudan karşılaştırmaktan geliyor.
+Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri düzenli olarak karıştırıyor. Bu hata instruction ile giderilemedi, ama ayrıca çıkarılan alan bilgisiyle belirgin biçimde azaldı: metne yazıldığında yaklaşık üçte bir, eleme kuralı olarak kullanıldığında yarı yarıya. Graf aynı bilgiyi ancak düğüm adları standartlaştırıldığında verimli kullanabildi. Yürüyüş ayarlandığında, sektör sabit bir listeden seçtirildiğinde ve alan ipuçları metinden silindiğinde de graf yürüyüşü, alanı doğrudan puanlamanın önüne geçmedi. Bu kurulumda alan bilgisi için grafa gerek yok; asıl kazanç, alanı tutarlı biçimde çıkarıp doğrudan karşılaştırmaktan geliyor. Uzun proje dokümanlarında da aynı ilke geçerli: teknoloji bilgisi RAG'in getirdiği parçalarda büyük ölçüde kayboluyor (%100'den %12,5'e), dokümanın tamamından çıkarılan kanıtlı form ise gerçek teknoloji ailesini dokümanların %97'sinde yakalıyor (bir kısmında başka ailelerle birlikte).
 
-**Gelecek çalışmalar:** sabit listeyi bir sektör ağacına genişletmek, teknoloji gibi başka yönleri aynı düzende ölçmek, insan etiketli bir tuzak seti kurmak, alanın yalnız kurum adından anlaşıldığı bir set kurup graf yöntemlerini orada sınamak, başka dil ve embedding modelleriyle tekrarlamak.
+**Gelecek çalışmalar:** 6.7'deki eşleştirme karşılaştırmasını ve HippoRAG hata teşhisini tamamlamak, alan bazlı RAG sorgusunu (her alan için ayrı sorgu) sınamak, sonuçları gerçek proje dokümanları ve mentor etiketleriyle doğrulamak, sabit listeyi bir sektör ağacına genişletmek, insan etiketli bir tuzak seti kurmak, alanın yalnız kurum adından anlaşıldığı bir set kurup graf yöntemlerini orada sınamak, başka dil ve embedding modelleriyle tekrarlamak.
 
 ## 10. Yeniden üretme
 
@@ -364,6 +403,8 @@ Tek vektörlü embedding, aynı işlevi gören farklı alanlardaki metinleri dü
 02_ayni_islev_farkli_alan.csv        Ana deneyin sonuçları
 03_graf_yuruyusu_testleri.ipynb      Ana deney + 6.4'teki graf deneyleri
 03_graf_yuruyusu_testleri.csv        6.4'ün sonuçları
+04_proje_eslestirme_terim_kaybi.ipynb  6.7: Türkçe proje dokümanlarında terim kaybı ve form
+04_proje_eslestirme_terim_kaybi.csv    6.7'nin ölçülen sonuçları
 01_oyun_benzerligi_sdr.ipynb         Ön deney (bkz. Ek)
 01_oyun_benzerligi.csv               Ön deneyin sonuçları
 RAPOR.md                             Kısa rapor
@@ -371,7 +412,7 @@ requirements.txt                     Python paketleri
 ```
 
 1. Notebook'u Google Colab'de aç, çalışma zamanını **T4 GPU** yap.
-2. Colab'in Gizli Anahtarlar bölümüne `OPENROUTER_API_KEY` ekle ve notebook erişimini aç. Anahtarı koda yazma.
+2. Colab'in Gizli Anahtarlar bölümüne `OPENROUTER_API_KEY` ekle ve notebook erişimini aç. 04 notebook'u ayrıca `GEMINI_API_KEY` ister ve önbelleği Google Drive'a yazar. Anahtarı koda yazma.
 3. Hücreleri sırayla çalıştır. Veri otomatik iner, LLM harcaması `LIMIT_USD` ile sınırlanır. `03_graf_yuruyusu_testleri.ipynb` T4'te yaklaşık 30 dakika sürer ve yaklaşık 1 $ tutar.
 
 | Ayar | Değer |

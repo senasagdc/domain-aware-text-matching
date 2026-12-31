@@ -1,6 +1,6 @@
 # Aynı işlev, farklı alan: metin eşleme deneyi
 
-*30 Aralık 2026, 31 Aralık 2026'da graf deneyleriyle güncellendi*
+*30 Aralık 2026, 31 Aralık 2026'da graf deneyleri ve proje dokümanı deneyiyle güncellendi*
 
 ## Özet
 
@@ -132,6 +132,18 @@ Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
 
 **Sonuç:** alan, metinden doğrudan ya da kısmen gizli hâlde çıkarılabildiğinde, HippoRAG tarzı yürüyüş alanı ayrı bir puan olarak kullanmaya ek bir iyileşme sağlamadı. Alanın yalnız dış bilgiden (örneğin kurum adından) anlaşılabildiği durum sınanmadı. Tüm sayılar `03_graf_yuruyusu_testleri.csv` dosyasında.
 
+## Proje dokümanlarında teknoloji nerede kayboluyor?
+
+Çıkış noktasındaki sistem uzun proje dokümanlarını parçalıyor, RAG ile 3 parça getiriyor, LLM ile özetliyor ve özetleri embedding'le karşılaştırıyor. Bunu 192 Türkçe sentetik proje dokümanında taklit ettik (8 sektör, 8 işlev, 4 arka uç ailesi; 64 dokümanda teknoloji adı hiç yazılmadı). Bütün LLM adımları `gpt-oss-20b` ile yapıldı.
+
+- **Kayıp, parça getirme adımında:** Teknoloji adı ham dokümanların hepsinde, getirilen 3 parçanın %12,5'inde, özetlerin %10,2'sinde geçiyor. Genel sorgu, teknolojinin yazdığı Teknik Mimari bölümünü dokümanların yalnız %27'sinde getirdi. Özetleyici bunun üstüne çok az kayıp ekledi.
+- **Embedding de ayırmıyor:** E5 dokümanın yalnız ilk 512 token'ını görüyor (doküman ~2.400 token). C# ~ .NET benzerliği 0,97, C# ~ Java 0,93.
+- **Kanıtlı form koruyor:** LLM dokümanın tamamını okuyup formu doldurunca, gerçek teknoloji ailesi dokümanların %97'sinde yakalandı, adı hiç geçmeyenler dahil. Bir kısmında model doğru aileyle birlikte başka aileler de yazdı. Kanıt cümleleri teknolojide yalnız %73 oranında metinde birebir geçiyor; bu kodla denetlenmeli.
+- **HippoRAG grafı seyrek:** Düğümlerin %77'si tek bir belgede geçiyor, yani projeleri bağlayan ortak düğüm az.
+- **Tamamlanamayan:** Yöntemlerin eşleştirme başarısı ve HippoRAG'in hata türü. Colab çalışma zamanı koptu, önbellek sonuçlar yazdırılmadan silindi ve bütçe yeniden koşuya yetmedi. Kod hazır: `04_proje_eslestirme_terim_kaybi.ipynb`.
+
+**Öneri:** .NET gibi teknoloji bilgisini özet + embedding'e bırakmamak. Teknoloji, dokümanın tamamından kanıtlı bir alan olarak çıkarılıp bir teknoloji ağacına bağlanmalı ve ayrıca karşılaştırılmalı. Mevcut sistem korunacaksa en azından her alan için ayrı RAG sorgusu (ör. "kullanılan teknolojiler ve mimari") denenmeli; bu varyant sınanmadı.
+
 ## Sonuç ne kadar sağlam?
 
 - **Kazanç rastgele değil:** Alan bilgileri makaleler arasında karıştırılınca tuzak %15,0’a çıktı, gerçek eş %25,0’a düştü.
@@ -145,12 +157,13 @@ Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
 - **Tek tür metin.** Makaleler İngilizce, yapay zekâ odaklı ve ortalama 204 kelime. Başka dil, konu ve uzunlukta sonuç değişebilir.
 - **Dış bilgi ölçülmedi.** Alanı yalnız bir kurum adından anlaşılan metinler bu sette yok.
 - **“Aynı alan, farklı işlev” için karar verilmedi.** Burada kısmi benzer sayıldı. Hiç eşleşmemesi gerekiyorsa düşük alan ağırlığı daha uygun.
+- **Proje dokümanları sentetik.** Gerçek dokümanlar daha dağınık olabilir; sonuç mentor etiketli gerçek projelerle doğrulanmalı.
 - **Tek model, tek koşu.** Başka embedding veya LLM ile sonuç değişebilir. Karşılaştırılan yöntem sayısı fazla olduğu için küçük farklar temkinli okunmalı.
 
 ## Olası sonraki adımlar
 
 1. "Aynı alan, farklı işlev" için kural belirlemek ve ağırlığı buna göre seçmek.
-2. Sabit sektör listesini bir ağaca genişletmek ve teknoloji yönünü aynı düzende ölçmek.
+2. Proje dokümanı deneyinde eşleştirme karşılaştırmasını ve HippoRAG hata teşhisini tamamlamak; alan bazlı RAG sorgusunu sınamak.
 3. Kişilerin etiketlediği küçük bir tuzak setiyle sonucu doğrulamak.
 4. Kurum adından sektör bilgisi eklemenin etkisini ölçmek.
 
