@@ -140,7 +140,8 @@ Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
 - **Embedding de ayırmıyor:** E5 dokümanın yalnız ilk 512 token'ını görüyor (doküman ~2.400 token). C# ~ .NET benzerliği 0,97, C# ~ Java 0,93.
 - **Kanıtlı form koruyor:** LLM dokümanın tamamını okuyup formu doldurunca, gerçek teknoloji ailesi dokümanların %97'sinde yakalandı, adı hiç geçmeyenler dahil. Bir kısmında model doğru aileyle birlikte başka aileler de yazdı. Kanıt cümleleri teknolojide yalnız %73 oranında metinde birebir geçiyor; bu kodla denetlenmeli.
 - **HippoRAG grafı seyrek:** Düğümlerin %77'si tek bir belgede geçiyor, yani projeleri bağlayan ortak düğüm az.
-- **Tamamlanamayan:** Yöntemlerin eşleştirme başarısı ve HippoRAG'in hata türü. Colab çalışma zamanı koptu, önbellek sonuçlar yazdırılmadan silindi ve bütçe yeniden koşuya yetmedi. Kod hazır: `04_proje_eslestirme_terim_kaybi.ipynb`.
+- **İkinci koşu:** Yeni bir doküman setiyle ve bütün adımlar Gemini Flash-Lite ile Kaggle'da tekrarlandı. Teknoloji adı getirilen parçaların ve özetlerin %15,6'sında kaldı; Teknik Mimari parçası dokümanların %31'inde getirildi. Bulgu değişmedi: kayıp parça getirme adımında. Form çıkarımında sektör doğruluğu %98,4 oldu.
+- **Devam eden:** Yöntemlerin eşleştirme başarısı ve HippoRAG'in hata türü. İlk koşuda önbellek sonuçlar yazdırılmadan silindi. İkinci koşuda yalnız T3 için LLM sıralaması ve değerlendirme kaldı; ücretsiz Gemini kotası günde yaklaşık 500 istek olduğu için ertesi gün tamamlanacak.
 
 **Öneri:** .NET gibi teknoloji bilgisini özet + embedding'e bırakmamak. Teknoloji, dokümanın tamamından kanıtlı bir alan olarak çıkarılıp bir teknoloji ağacına bağlanmalı ve ayrıca karşılaştırılmalı. Mevcut sistem korunacaksa en azından her alan için ayrı RAG sorgusu (ör. "kullanılan teknolojiler ve mimari") denenmeli; bu varyant sınanmadı.
 
