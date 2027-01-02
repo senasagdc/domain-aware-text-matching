@@ -140,10 +140,12 @@ Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
 - **Embedding de ayırmıyor:** E5 dokümanın yalnız ilk 512 token'ını görüyor (doküman ~2.400 token). C# ~ .NET benzerliği 0,97, C# ~ Java 0,93.
 - **Kanıtlı form koruyor:** LLM dokümanın tamamını okuyup formu doldurunca, gerçek teknoloji ailesi dokümanların %97'sinde yakalandı, adı hiç geçmeyenler dahil. Bir kısmında model doğru aileyle birlikte başka aileler de yazdı. Kanıt cümleleri teknolojide yalnız %73 oranında metinde birebir geçiyor; bu kodla denetlenmeli.
 - **HippoRAG grafı seyrek:** Düğümlerin %77'si tek bir belgede geçiyor, yani projeleri bağlayan ortak düğüm az.
-- **İkinci koşu:** Yeni bir doküman setiyle ve bütün adımlar Gemini Flash-Lite ile Kaggle'da tekrarlandı. Teknoloji adı getirilen parçaların ve özetlerin %15,6'sında kaldı; Teknik Mimari parçası dokümanların %31'inde getirildi. Bulgu değişmedi: kayıp parça getirme adımında. Form çıkarımında sektör doğruluğu %98,4 oldu.
-- **Devam eden:** Yöntemlerin eşleştirme başarısı ve HippoRAG'in hata türü. İlk koşuda önbellek sonuçlar yazdırılmadan silindi. İkinci koşuda yalnız T3 için LLM sıralaması ve değerlendirme kaldı; ücretsiz Gemini kotası günde yaklaşık 500 istek olduğu için ertesi gün tamamlanacak.
+- **İkinci koşu:** Yeni bir doküman setiyle ve bütün adımlar Gemini Flash-Lite ile Kaggle'da tekrarlandı. Teknoloji adı getirilen parçaların ve özetlerin %15,6'sında kaldı; Teknik Mimari parçası dokümanların %31'inde getirildi. Bulgu değişmedi: kayıp parça getirme adımında. Form çıkarımında sektör doğruluğu %98,4 oldu; teknoloji ailesi, adı geçen dokümanlarda %100, adı hiç geçmeyenlerde %98,4 doğru yakalandı (mevcut sistemin özetinde bu oran %1,6).
+- **Eşleştirme sonucu (nDCG@10, sektör + işlev + teknoloji):** mevcut sistem 0,60; HippoRAG tek başına 0,16; HippoRAG 2 benzeri 0,66; form + ağaç 0,85. Teknoloji + işlev ölçütünde mevcut sistem 0,39, form 0,65.
+- **HippoRAG'in hatası kaçırma:** doğru eşleşmelerin yalnız dörtte biri ilk 10'a girdi, üçte biri 50. sıranın da gerisinde kaldı. Listeyi ilgisiz projeler ve yalnız ortak bir teknoloji düğümü (çoğu React, Vue, MS SQL Server gibi genel düğümler) paylaşan projeler doldurdu.
+- **Beklenmeyen iki sonuç:** LLM ile yeniden sıralama (kota nedeniyle 192 sorgunun 76'sında) başarıyı düşürdü (0,85 → 0,73). Teknoloji ağacı, çıkarılan teknoloji adlarını metin olarak karşılaştırmaktan iyi olmadı; sentetik dokümanlarda adlar zaten temiz.
 
-**Öneri:** .NET gibi teknoloji bilgisini özet + embedding'e bırakmamak. Teknoloji, dokümanın tamamından kanıtlı bir alan olarak çıkarılıp bir teknoloji ağacına bağlanmalı ve ayrıca karşılaştırılmalı. Mevcut sistem korunacaksa en azından her alan için ayrı RAG sorgusu (ör. "kullanılan teknolojiler ve mimari") denenmeli; bu varyant sınanmadı.
+**Öneri:** .NET gibi teknoloji bilgisini özet + embedding'e bırakmamak. Teknoloji, dokümanın tamamından kanıtlı bir alan olarak çıkarılmalı ve ayrıca karşılaştırılmalı. Teknoloji ağacı adları standartlaştırmak için yararlı ama bu sentetik sette düz ad karşılaştırmasını geçmedi. Mevcut sistem korunacaksa en azından her alan için ayrı RAG sorgusu (ör. "kullanılan teknolojiler ve mimari") denenmeli; bu varyant sınanmadı.
 
 ## Sonuç ne kadar sağlam?
 
@@ -164,7 +166,7 @@ Yürüyüşü alan puanına eklemenin etkisi (yüzde puan):
 ## Olası sonraki adımlar
 
 1. "Aynı alan, farklı işlev" için kural belirlemek ve ağırlığı buna göre seçmek.
-2. Proje dokümanı deneyinde eşleştirme karşılaştırmasını ve HippoRAG hata teşhisini tamamlamak; alan bazlı RAG sorgusunu sınamak.
+2. LLM sıralamasını 192 sorgunun hepsinde tamamlamak; alan bazlı RAG sorgusunu sınamak; gerçek proje dokümanlarında doğrulamak.
 3. Kişilerin etiketlediği küçük bir tuzak setiyle sonucu doğrulamak.
 4. Kurum adından sektör bilgisi eklemenin etkisini ölçmek.
 
